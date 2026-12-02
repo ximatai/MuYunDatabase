@@ -248,4 +248,5 @@ bash scripts/quarkus-release-gate.sh jvm
 ./gradlew reportMavenPublication verifyPublishedConsumers
 ```
 
-完整 Quarkus native / PostgreSQL gate 需要 Docker、GraalVM `native-image` 和外部 PostgreSQL，详见 [`docs/QUARKUS.md`](docs/QUARKUS.md)。
+发布消费者验证需要 Docker，用于运行 Spring Boot 回滚验证所需的临时 PostgreSQL。
+完整 Quarkus native / PostgreSQL gate 还需要 GraalVM `native-image` 和外部 PostgreSQL，详见 [`docs/QUARKUS.md`](docs/QUARKUS.md)。

@@ -36,7 +36,7 @@ git push origin "v${releaseVersion}"
 ```
 
 发布 workflow 会校验 tag 等于 `v<project.version>`，然后执行
-发布工具测试、`./gradlew test`、无签名产物盘点与 Spring Boot/Quarkus 消费者构建，最后执行
+发布工具测试、`./gradlew test`、无签名产物盘点与 Spring Boot/Quarkus 消费者验证，最后执行
 `./gradlew publishReleaseToSonatype -Pmuyun.mavenCentralRelease=true`。
 
 本地可用以下命令 dry-run 校验 tag guard：
@@ -61,8 +61,11 @@ Quarkus runtime 与 deployment 构件必须同时存在且版本一致。测试�
 `publishReleaseToConsumerRepository` 将六个模块写入 `build/consumer-repo`；
 `publishReleaseToLocalRepository` 保留为该无签名入口的别名。
 `verifyPublishedConsumers` 让现有 Spring Boot 与 Quarkus samples 从该仓库解析平台坐标，
-禁用 composite build / project dependency，并阻止这些坐标回退到 Maven Central；执行 JVM 构建，
-包含 Quarkus augmentation，但不替代数据库运行测试和 native 发布门禁。
+禁用 composite build / project dependency，并阻止这些坐标回退到 Maven Central。
+任务构建两个样例（含 Quarkus augmentation），再启动 Spring Boot 样例连接临时 PostgreSQL，
+直接查询数据库确认 Jdbi SQL Object 与 ORM 的两次写入均已回滚。此任务需要可用的 Docker，
+数据库使用随机本地端口并在结束时清理。Quarkus 的 PostgreSQL 集成测试与 native 发布门禁独立运行。
+常规 CI 留存 Quarkus 集成测试的 JUnit XML，可查看 PostgreSQL 用例的执行与跳过情况。
 `reportMavenPublication` 输出文件数、未压缩体积和模块清单到 `build/maven-publication-report.json`。
 
 发布工具需要 Node.js 22 或更高版本，仅使用内置库，无 npm 安装步骤；普通 Java 构建不需要 Node。

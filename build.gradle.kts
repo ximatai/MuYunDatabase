@@ -149,7 +149,7 @@ tasks.register("publishReleaseToConsumerRepository") {
 
 tasks.register<Exec>("verifyPublishedConsumers") {
     group = "verification"
-    description = "Builds Spring Boot and Quarkus samples using only the local published coordinates."
+    description = "Builds the published Spring Boot and Quarkus consumers and verifies Spring Boot rollback on PostgreSQL."
     dependsOn("publishReleaseToConsumerRepository")
     commandLine("bash", "scripts/verify-published-consumers.sh", project.version.toString())
 }

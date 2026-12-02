@@ -142,8 +142,17 @@ jobs:
         uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
 
       - name: Quarkus integration test
+        id: quarkus-tests
         if: steps.changes.outputs.run == 'true'
         run: ./gradlew :muyun-database-quarkus-integration-test:test -Pmuyun.test.includeTags=quarkus-it -Pmuyun.postgres.it.required=true
+
+      - name: Upload Quarkus integration test results
+        if: ${{ !cancelled() && (steps.quarkus-tests.outcome == 'success' || steps.quarkus-tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: quarkus-integration-results-attempt-${{ github.run_attempt }}
+          path: muyun-database-quarkus-integration-test/build/test-results/test/TEST-*.xml
+          if-no-files-found: ${{ steps.quarkus-tests.outcome == 'success' && 'error' || 'warn' }}
 
       - name: Skip Quarkus integration test
         if: steps.changes.outputs.run != 'true'
