@@ -13,6 +13,9 @@ import net.ximatai.muyun.database.core.builder.Index;
 import net.ximatai.muyun.database.core.builder.IndexColumn;
 import net.ximatai.muyun.database.core.builder.PrimaryKeyConstraint;
 import net.ximatai.muyun.database.core.builder.UniqueConstraint;
+import net.ximatai.muyun.database.core.exception.ConstraintViolation;
+import net.ximatai.muyun.database.core.exception.ConstraintViolationClassifier;
+import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.MigrationOptions;
 import net.ximatai.muyun.database.core.orm.MigrationChange;
@@ -22,19 +25,25 @@ import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.RuntimeTableGateway;
 import net.ximatai.muyun.database.core.orm.TableMeta;
 import net.ximatai.muyun.database.core.orm.SchemaManager;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.postgresql.util.PSQLException;
 import org.testcontainers.containers.JdbcDatabaseContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.sql.BatchUpdateException;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -67,6 +76,47 @@ public class MuYunDatabasePostgresTest extends MuYunDatabaseUsageExamplesTestBas
     @Override
     Class<?> getEntityClass() {
         return TestEntityForPG.class;
+    }
+
+    @Test
+    void readsStructuredMetadataFromPostgresJdbiBatch() {
+        db.execute("create table constraint_test_batch (code integer, constraint \"MixedCaseBatchKey\" unique (code))");
+        var failure = assertThrows(UnableToExecuteStatementException.class, () -> jdbi.useHandle(handle ->
+                handle.prepareBatch("insert into constraint_test_batch values (?)")
+                        .bind(0, 1).add()
+                        .bind(0, 1).add()
+                        .execute()));
+        BatchUpdateException batch = assertInstanceOf(BatchUpdateException.class, failure.getCause());
+        PSQLException original = assertInstanceOf(PSQLException.class, batch.getNextException());
+        assertEquals("23505", original.getSQLState());
+        assertSame(original, batch.getSuppressed()[0]);
+
+        var violation = ConstraintViolationClassifier.classify(failure, DBInfo.Type.POSTGRESQL).orElseThrow();
+        assertEquals(ConstraintViolation.Kind.UNIQUE, violation.kind());
+        assertEquals("MixedCaseBatchKey", violation.constraintName().orElseThrow());
+        assertTrue(violation.columnName().isEmpty());
+        assertSame(original, batch.getNextException());
+        assertSame(original, batch.getSuppressed()[0]);
+    }
+
+    @Test
+    void declinesToChooseBetweenDifferentPostgresConstraintNames() {
+        db.execute("""
+                create table constraint_test_ambiguous (
+                    left_code integer, right_code integer,
+                    constraint uq_left_code unique (left_code),
+                    constraint uq_right_code unique (right_code)
+                )
+                """);
+        db.execute("insert into constraint_test_ambiguous values (1, 1)");
+        var left = assertThrows(UnableToExecuteStatementException.class,
+                () -> db.execute("insert into constraint_test_ambiguous values (1, 2)"));
+        var right = assertThrows(UnableToExecuteStatementException.class,
+                () -> db.execute("insert into constraint_test_ambiguous values (2, 1)"));
+        SQLException chained = new SQLException(left.getCause());
+        chained.setNextException(assertInstanceOf(PSQLException.class, right.getCause()));
+
+        assertTrue(ConstraintViolationClassifier.classify(chained, DBInfo.Type.POSTGRESQL).isEmpty());
     }
 
     @Test
