@@ -9,7 +9,7 @@ mysql = "9.7.0"
 
 slf4j = "2.0.17"
 logback = "1.5.37"
-spring-boot = "4.1.0"
+spring-boot = "4.2.0"
 jackson = "2.22.3"
 quarkus = "3.40.1.2"
 commons-compress = "1.28.0"
