@@ -21,7 +21,7 @@
 
 ```groovy
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-jdbi:3.26.26")
+    implementation("net.ximatai.muyun.database:muyun-database-jdbi:3.27.0")
 }
 ```
 
@@ -29,7 +29,7 @@ dependencies {
 <dependency>
   <groupId>net.ximatai.muyun.database</groupId>
   <artifactId>muyun-database-jdbi</artifactId>
-  <version>3.26.26</version>
+  <version>3.27.0</version>
 </dependency>
 ```
 
@@ -255,9 +255,11 @@ orm.ensureTable(UserEntity.class, MigrationOptions.dryRunStrict());
 
 ### 2.1 依赖
 
+使用 `3.27.0` starter 时，请将应用的依赖管理对齐到 Spring Boot `4.2.0` BOM，由该 BOM 统一管理 Spring Framework `7.1.0`。
+
 ```groovy
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-spring-boot-starter:3.26.26")
+    implementation("net.ximatai.muyun.database:muyun-database-spring-boot-starter:3.27.0")
 }
 ```
 
@@ -468,7 +470,7 @@ RawSqlGuard denyLike = sql -> {
 ### 3.3 读取部分字段
 
 名录列表、批处理候选扫描和窄字段导出可以只读取所需列。已标注实体可复用现有元数据，
-运行时定义的表也可直接使用 `TableMeta.builder(...)`。以下示例需要包含 `queryFields` 的版本。
+运行时定义的表也可直接使用 `TableMeta.builder(...)`。`queryFields` 自 3.27.0 起提供。
 
 ```java
 TableMeta table = new EntityMetaResolver().resolve(UserEntity.class).asTableMeta();

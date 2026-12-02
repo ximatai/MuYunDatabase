@@ -2,6 +2,18 @@
 
 本文档按版本记录面向使用者的功能、行为、兼容性和迁移说明。
 
+## 3.27.0
+
+### 新增
+
+- `RuntimeTableGateway.queryFields(...)` 可按表元数据读取单表指定逻辑字段。结果保留请求顺序、字段类型转换和 SQL NULL，筛选、排序与分页可沿用原有 API。静态注解实体通过 `EntityMeta.asTableMeta()` 复用同一入口。
+
+### 框架与兼容性
+
+- Spring Boot starter 按 Spring Boot `4.2.0` 与 Spring Framework `7.1.0` 构建和验收。使用 starter 的宿主应统一到对应 Spring Boot BOM。原有 4.1 宿主使用普通 Gradle BOM 时可能解析出混用的 4.1 与 4.2 组件，升级前请检查应用的运行时依赖图。
+- Quarkus 扩展和独立样例对齐到 `3.40.2`。Quarkus 插件、集成测试及 Checkstyle 解析到 Guava `33.7.2-jre`，Spring Boot 4.2 的日志桥接解析到 Log4j API `2.26.1`。
+- 常规 Quarkus CI 强制执行 PostgreSQL 用例并留存 JUnit XML。独立 Spring Boot 消费者在临时 PostgreSQL 上验证 Jdbi SQL Object 与 ORM 写入均已回滚。
+
 ## 3.26.26
 
 - 新增 `RuntimeTableGateway.exists(Criteria)`，复用现有字段映射和参数绑定，至多读取一条常量行来判断物理记录是否存在。

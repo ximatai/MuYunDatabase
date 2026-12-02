@@ -6,14 +6,14 @@
 
 ```kotlin
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-quarkus:3.26.26")
+    implementation("net.ximatai.muyun.database:muyun-database-quarkus:3.27.0")
 }
 ```
 
 扩展 runtime 会声明对应的 deployment artifact：
 
 ```properties
-deployment-artifact=net.ximatai.muyun.database:muyun-database-quarkus-deployment::jar:3.26.26
+deployment-artifact=net.ximatai.muyun.database:muyun-database-quarkus-deployment::jar:3.27.0
 ```
 
 ## 配置项
@@ -166,19 +166,20 @@ schemaManager.ensureTable(UserEntity.class);
 
 ## 测试矩阵
 
-默认 Quarkus integration test 会在 Docker 不可用时跳过 PostgreSQL Testcontainers 矩阵，避免影响普通本地开发：
+Quarkus JVM 集成测试默认跳过 PostgreSQL Testcontainers 矩阵，即使 Docker 可用也需要显式开启。
+默认运行命令如下。
 
 ```bash
 ./gradlew :muyun-database-quarkus-integration-test:test
 ```
 
-CI 或发布前应强制 PostgreSQL 矩阵必须执行。此模式下如果 Docker 不可用会直接失败，避免“测试通过但 PostgreSQL 未验证”的假阳性：
+常规 Quarkus CI 使用 `-Pmuyun.postgres.it.required=true` 显式开启 PostgreSQL 矩阵。开启后，Docker 不可用会使测试失败。发布前可用以下命令执行同一矩阵。
 
 ```bash
 bash scripts/quarkus-release-gate.sh jvm-postgres
 ```
 
-native smoke 会构建 Quarkus native runner，并启动应用验证扩展的 build time 与 runtime init 链路。默认 H2 native smoke 会通过 HTTP probe 在 native runner 内执行 Repository CRUD、Jdbi SQL Object 和事务回滚。Quarkus 3.22 下 native 构建不能同时输出 JAR 和 native runner，因此需要关闭 JAR 输出：
+当前 Quarkus `3.40.2` 的 H2 和 PostgreSQL native smoke 都使用 `-Dquarkus.native.enabled=true` 构建 native runner，并用 `-Dquarkus.package.jar.enabled=false` 关闭应用 JAR 输出。测试会启动 native runner，验证扩展的构建和运行时初始化。H2 smoke 通过 HTTP probe 验证 Repository CRUD、Jdbi SQL Object 和事务回滚。
 
 ```bash
 bash scripts/quarkus-release-gate.sh native-h2

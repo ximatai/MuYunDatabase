@@ -29,7 +29,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.postgresql:postgresql:42.7.15")
 
-    val databaseVersion = providers.gradleProperty("muyun.consumer.version").getOrElse("3.26.26")
+    val databaseVersion = providers.gradleProperty("muyun.consumer.version").getOrElse("3.27.0")
     implementation("net.ximatai.muyun.database:muyun-database-spring-boot-starter:$databaseVersion")
 }
 
