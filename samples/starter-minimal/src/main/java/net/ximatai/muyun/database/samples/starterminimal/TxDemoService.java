@@ -21,20 +21,18 @@ public class TxDemoService {
         this.dao = dao;
     }
 
-    public void runRollbackDemo() {
-        prepareSchema();
-        try {
-            insertBothThenFail();
-        } catch (RuntimeException ignored) {
-            // expected rollback
-        }
-
+    void verifyRollback() {
         int sqlCount = dao.countSqlRows();
-        Map<String, Object> ormCount = operations.row("select count(*) as c from sample_tx_orm", Map.of());
-        System.out.println("sql_count=" + sqlCount + ", orm_count=" + ormCount.get("c"));
+        Map<String, Object> row = operations.row("select count(*) as c from sample_tx_orm", Map.of());
+        long ormCount = ((Number) row.get("c")).longValue();
+        String counts = "sql_count=" + sqlCount + ", orm_count=" + ormCount;
+        if (sqlCount != 0 || ormCount != 0) {
+            throw new IllegalStateException("Expected both inserts to roll back: " + counts);
+        }
+        System.out.println(counts);
     }
 
-    private void prepareSchema() {
+    void prepareSchema() {
         operations.execute("create table if not exists sample_tx_sql(id varchar(64) primary key, v_name varchar(64))");
         orm.ensureTable(DemoOrmEntity.class);
         operations.execute("delete from sample_tx_sql");
@@ -50,6 +48,9 @@ public class TxDemoService {
         entity.name = "orm-row";
         dao.insert(entity);
 
-        throw new RuntimeException("force rollback");
+        throw new DemoRollback();
+    }
+
+    static final class DemoRollback extends RuntimeException {
     }
 }

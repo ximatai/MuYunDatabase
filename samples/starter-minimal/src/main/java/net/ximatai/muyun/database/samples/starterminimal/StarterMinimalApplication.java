@@ -16,6 +16,14 @@ public class StarterMinimalApplication {
 
     @Bean
     CommandLineRunner demoRunner(TxDemoService txDemoService) {
-        return args -> txDemoService.runRollbackDemo();
+        return args -> {
+            txDemoService.prepareSchema();
+            try {
+                txDemoService.insertBothThenFail();
+            } catch (TxDemoService.DemoRollback expected) {
+                // The transactional service uses this exception to trigger rollback.
+            }
+            txDemoService.verifyRollback();
+        };
     }
 }

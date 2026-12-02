@@ -7,7 +7,7 @@ buildscript {
 
 plugins {
     java
-    id("io.quarkus") version "3.40.1.2"
+    alias(libs.plugins.quarkus)
 }
 
 group = "net.ximatai.muyun.database.samples"
@@ -25,7 +25,7 @@ java {
 }
 
 dependencies {
-    implementation(enforcedPlatform("io.quarkus.platform:quarkus-bom:3.40.1.2"))
+    implementation(enforcedPlatform(libs.quarkus.bom))
     implementation("io.quarkus:quarkus-rest")
     implementation("io.quarkus:quarkus-jdbc-h2")
     if (providers.gradleProperty("muyun.consumer.repository").isPresent) {

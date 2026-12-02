@@ -1,5 +1,5 @@
 plugins {
-    id("org.springframework.boot") version "4.1.0"
+    id("org.springframework.boot") version "4.2.0"
     java
 }
 
@@ -23,10 +23,10 @@ repositories {
 }
 
 dependencies {
-    implementation(platform("org.springframework.boot:spring-boot-dependencies:4.1.0"))
+    implementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
 
-    implementation("org.springframework.boot:spring-boot-starter:4.1.0")
-    implementation("org.springframework.boot:spring-boot-starter-jdbc:4.1.0")
+    implementation("org.springframework.boot:spring-boot-starter")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.postgresql:postgresql:42.7.15")
 
     val databaseVersion = providers.gradleProperty("muyun.consumer.version").getOrElse("3.26.26")

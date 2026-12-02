@@ -14,7 +14,8 @@ checkstyle {
 configurations.named("checkstyle") {
     resolutionStrategy.force(
         "org.apache.commons:commons-lang3:3.20.0",
-        "org.codehaus.plexus:plexus-utils:4.0.3"
+        "org.codehaus.plexus:plexus-utils:4.0.3",
+        libs.guava.get().toString()
     )
 }
 

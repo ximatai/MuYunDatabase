@@ -9,13 +9,16 @@ mysql = "9.7.0"
 
 slf4j = "2.0.17"
 logback = "1.5.37"
-spring-boot = "4.1.0"
+spring-boot = "4.2.0"
+spring-framework = "7.1.0"
 jackson = "2.22.3"
-quarkus = "3.40.1.2"
+quarkus = "3.40.2"
+guava = "33.7.2-jre"
 commons-compress = "1.28.0"
 plexus-utils = "4.0.3"
 
 [libraries]
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 jdbi3-core = { module = "org.jdbi:jdbi3-core", version.ref = "jdbi3" }
 jdbi3-sqlobject = { module = "org.jdbi:jdbi3-sqlobject", version.ref = "jdbi3" }
 jdbi3-jackson2 = { module = "org.jdbi:jdbi3-jackson2", version.ref = "jdbi3" }
@@ -35,8 +38,8 @@ logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "lo
 spring-boot-autoconfigure = { module = "org.springframework.boot:spring-boot-autoconfigure", version.ref = "spring-boot" }
 spring-boot-configuration-processor = { module = "org.springframework.boot:spring-boot-configuration-processor", version.ref = "spring-boot" }
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test", version.ref = "spring-boot" }
-spring-jdbc = { module = "org.springframework:spring-jdbc", version = "7.0.8" }
-spring-tx = { module = "org.springframework:spring-tx", version = "7.0.8" }
+spring-jdbc = { module = "org.springframework:spring-jdbc", version.ref = "spring-framework" }
+spring-tx = { module = "org.springframework:spring-tx", version.ref = "spring-framework" }
 jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
