@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,7 +59,64 @@ class RuntimeTableGatewayTest {
 
         assertEquals(7L, page.getTotal());
         assertEquals(1, page.getRecords().size());
-        assertTrue(operations.countSql.contains("COUNT(*)"));
+        assertTrue(operations.rowSql.contains("COUNT(*)"));
+    }
+
+    @Test
+    void shouldCheckExistenceWithBoundCriteriaAndAConstantProjection() {
+        CapturingOperations operations = new CapturingOperations();
+        operations.rowResult = Map.of("1", 1);
+        RuntimeTableGateway gateway = new RuntimeTableGateway(operations, "public", "runtime_record", this::resolveColumn);
+
+        assertTrue(gateway.exists(Criteria.of().eq("title", "First")));
+        assertEquals("SELECT 1 FROM \"public\".\"runtime_record\" WHERE \"record_title\" = :p0 LIMIT 1",
+                operations.rowSql);
+        assertEquals(Map.of("p0", "First"), operations.rowParams);
+        assertNull(operations.querySql);
+    }
+
+    @Test
+    void shouldCheckAnyRowWhenCriteriaAreEmpty() {
+        CapturingOperations operations = new CapturingOperations();
+        RuntimeTableGateway gateway = new RuntimeTableGateway(operations, "public", "runtime_record", this::resolveColumn);
+
+        operations.rowResult = null;
+        assertFalse(gateway.exists(Criteria.of()));
+        assertEquals("SELECT 1 FROM \"public\".\"runtime_record\" LIMIT 1", operations.rowSql);
+        assertEquals(Map.of(), operations.rowParams);
+
+        operations.rowResult = Map.of();
+        assertFalse(gateway.exists(Criteria.of()));
+
+        operations.rowResult = Map.of("1", 1);
+        assertTrue(gateway.exists(Criteria.of()));
+    }
+
+    @Test
+    void shouldKeepEmptyInCriteriaFalseForExistence() {
+        CapturingOperations operations = new CapturingOperations();
+        operations.rowResult = null;
+        RuntimeTableGateway gateway = aggregateGateway(operations);
+
+        assertFalse(gateway.exists(Criteria.of().in("title", List.of())));
+        assertEquals("SELECT 1 FROM \"public\".\"runtime_record\" WHERE 1 = 0 LIMIT 1", operations.rowSql);
+        assertEquals(Map.of(), operations.rowParams);
+    }
+
+    @Test
+    void shouldRejectInvalidExistenceCriteriaBeforeQuerying() {
+        CapturingOperations operations = new CapturingOperations();
+        RuntimeTableGateway gateway = aggregateGateway(operations);
+
+        assertThrows(NullPointerException.class, () -> gateway.exists(null));
+        OrmException unknownField = assertThrows(OrmException.class,
+                () -> gateway.exists(Criteria.of().eq("missing", "First")));
+        assertEquals(OrmException.Code.INVALID_CRITERIA, unknownField.getCode());
+        OrmException unsafeField = assertThrows(OrmException.class,
+                () -> gateway.exists(Criteria.of().eq("record_title DESC", "First")));
+        assertEquals(OrmException.Code.INVALID_CRITERIA, unsafeField.getCode());
+        assertNull(operations.rowSql);
+        assertNull(operations.querySql);
     }
 
     @Test
@@ -290,8 +349,8 @@ class RuntimeTableGatewayTest {
 
         long total = gateway.count(Criteria.of().contains("jsonStatuses", RuntimeStatus.ENABLED));
         assertEquals(7L, total);
-        assertTrue(operations.countSql.contains("jsonb_exists(\"json_statuses\"::jsonb, :p0)"));
-        assertEquals("enabled", operations.countParams.get("p0"));
+        assertTrue(operations.rowSql.contains("jsonb_exists(\"json_statuses\"::jsonb, :p0)"));
+        assertEquals("enabled", operations.rowParams.get("p0"));
     }
 
     @Test
@@ -514,8 +573,9 @@ class RuntimeTableGatewayTest {
         private String patchPkName;
         private String querySql;
         private Map<String, Object> queryParams;
-        private String countSql;
-        private Map<String, Object> countParams;
+        private String rowSql;
+        private Map<String, Object> rowParams;
+        private Map<String, Object> rowResult = Map.of("total_count", 7L);
         private int patchCalls;
         private List<Map<String, Object>> queryResult = List.of(Map.of("id", "r-1"));
 
@@ -598,9 +658,9 @@ class RuntimeTableGatewayTest {
 
         @Override
         public Map<String, Object> row(String sql, Map<String, Object> params) {
-            this.countSql = sql;
-            this.countParams = Map.copyOf(params);
-            return Map.of("total_count", 7L);
+            this.rowSql = sql;
+            this.rowParams = Map.copyOf(params);
+            return rowResult;
         }
 
         @Override

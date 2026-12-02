@@ -4,7 +4,7 @@ junit = "6.1.1"
 testcontainers = "1.21.4"
 
 hikariCP = "7.1.0"
-postgresql = "42.7.11"
+postgresql = "42.7.15"
 mysql = "9.7.0"
 
 slf4j = "2.0.17"

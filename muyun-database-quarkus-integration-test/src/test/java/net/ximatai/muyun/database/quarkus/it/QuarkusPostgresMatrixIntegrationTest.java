@@ -150,7 +150,6 @@ class QuarkusPostgresMatrixIntegrationTest {
             return Map.of(
                     "quarkus.datasource.db-kind", "postgresql",
                     "quarkus.datasource.devservices.enabled", "false",
-                    "quarkus.datasource.jdbc.url", "jdbc:postgresql://localhost:1/muyun_quarkus",
                     "quarkus.datasource.username", "testuser",
                     "quarkus.datasource.password", "testpass",
                     "muyun.database.default-schema", "public",

@@ -126,7 +126,7 @@ MySQL 的 `UNIQUE` 约束与其唯一索引共用物理对象，因此 `UniqueCo
 1. `EntityDao` 聚焦单表高频场景。
 2. 复杂查询由 Jdbi SQL 注解方法或底层 SQL 承担。
 3. 不提供关系映射 ORM（`1:N/N:N`、级联、延迟加载）。
-4. `RuntimeTableGateway` 面向运行时定义的单表 Map 记录，输入 `TableMeta` 后提供 `insert/query/queryColumns/list/listColumns/pageQuery/pageQueryColumns/count/aggregate/patchWhere/deleteWhere`。
+4. `RuntimeTableGateway` 面向运行时定义的单表 Map 记录，输入 `TableMeta` 后提供 `insert/query/queryColumns/list/listColumns/pageQuery/pageQueryColumns/exists/count/aggregate/patchWhere/deleteWhere`。`exists(Criteria)` 使用 `SELECT 1 … LIMIT 1` 检查是否有匹配的物理记录。空条件检查表中是否有记录，租户和软删条件由调用方按需传入。
 5. `TableMeta` 是运行态表模型元数据，包含 schema、tableName、字段名、列名、`ColumnType`、`elementColumnType`、字段 Java 类型、集合元素 Java 类型和可选 id 字段。
 6. `RuntimeTableGateway + TableMeta` 路径会按字段元数据执行字段级 codec、集合元素 codec 和集合 Criteria 编译，支持 `SET` / `JSON_SET` / PostgreSQL `ARRAY`。
 7. `RuntimeTableGateway` 只理解运行态单表字段元数据并复用 Criteria、分页、排序、count 和条件写 SQL 能力；不理解动态模块、生命周期、租户、软删、权限、审计或乐观锁语义。

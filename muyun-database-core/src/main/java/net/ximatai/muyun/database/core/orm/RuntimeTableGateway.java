@@ -141,6 +141,28 @@ public class RuntimeTableGateway {
         return PageResult.of(queryColumns(criteria, pageRequest, sorts), total, pageRequest);
     }
 
+    /**
+     * Tests whether any stored row matches the supplied criteria. Empty criteria match any row.
+     * Include any tenant or soft-delete filters in the criteria when they are needed.
+     *
+     * @param criteria filters for the existence query
+     * @return whether a matching row exists
+     * @throws NullPointerException if criteria is null
+     */
+    public boolean exists(Criteria criteria) {
+        Objects.requireNonNull(criteria, "criteria must not be null");
+        CompiledCriteria compiled = compile(criteria);
+
+        StringBuilder sql = new StringBuilder("SELECT 1 FROM ").append(qualifiedTable());
+        if (!compiled.getSql().isBlank()) {
+            sql.append(" WHERE ").append(compiled.getSql());
+        }
+        sql.append(" LIMIT 1");
+
+        Map<String, Object> row = operations.row(sql.toString(), compiled.getParams());
+        return row != null && !row.isEmpty();
+    }
+
     public long count(Criteria criteria) {
         Objects.requireNonNull(criteria, "criteria must not be null");
         CompiledCriteria compiled = compile(criteria);
