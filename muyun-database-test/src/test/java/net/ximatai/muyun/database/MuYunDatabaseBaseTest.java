@@ -677,6 +677,55 @@ public abstract class MuYunDatabaseBaseTest {
         assertNull(db.getItem("basic", (String) id));
     }
 
+    protected void testRuntimeTableGatewayFieldProjectionAgainstDatabase() {
+        String tableName = "runtime_projection_record";
+        var table = TableWrapper.withName(tableName)
+                .setPrimaryKey(getPrimaryKey())
+                .addColumn(Column.of("v_marker").setType(ColumnType.VARCHAR).setLength(64))
+                .addColumn(Column.of("i_rank").setType(ColumnType.INT))
+                .addColumn(Column.of("v_label").setType(ColumnType.VARCHAR).setLength(64))
+                .addColumn(Column.of("v_status").setType(ColumnType.VARCHAR).setLength(32))
+                .addColumn(Column.of("csv_tags").setType(ColumnType.SET));
+        new TableBuilder(db).build(table);
+        var gateway = RuntimeTableGateway.of(db, TableMeta.builder(db.getDefaultSchemaName(), tableName)
+                .id("id", "id", getDatabaseType() == DatabaseType.MYSQL ? ColumnType.BIGINT : ColumnType.VARCHAR, Object.class)
+                .field("marker", "v_marker", ColumnType.VARCHAR, String.class)
+                .field("rank", "i_rank", ColumnType.INT, Integer.class)
+                .field("label", "v_label", ColumnType.VARCHAR, String.class)
+                .field("status", "v_status", ColumnType.VARCHAR, CollectionStatus.class)
+                .csvSet("tags", "csv_tags", Set.class, String.class)
+                .build(), new CollectionStatusCodeConverter());
+        String marker = UUID.randomUUID().toString();
+        gateway.insert(Map.of("marker", marker, "rank", 20, "status", CollectionStatus.DISABLED));
+        gateway.insert(Map.of("marker", marker, "rank", 10, "label", "First", "status", CollectionStatus.ENABLED,
+                "tags", new LinkedHashSet<>(List.of("red", "blue"))));
+        gateway.insert(Map.of("marker", marker, "rank", 30, "status", CollectionStatus.DISABLED, "tags", Set.of()));
+
+        Criteria sameMarker = Criteria.of().eq("marker", marker);
+        var projection = List.of("label", "status", "tags");
+        var first = gateway.queryFields(projection, sameMarker,
+                PageRequest.of(1, 1), Sort.asc("rank"));
+        var second = gateway.queryFields(projection, sameMarker,
+                PageRequest.of(2, 1), Sort.asc("rank"));
+        var third = gateway.queryFields(projection, sameMarker,
+                PageRequest.of(3, 1), Sort.asc("rank"));
+
+        assertEquals(List.of(Map.of("label", "First", "status", CollectionStatus.ENABLED,
+                "tags", Set.of("red", "blue"))), first);
+        assertEquals(1, second.size());
+        assertEquals(projection, List.copyOf(second.getFirst().keySet()));
+        assertNull(second.getFirst().get("label"));
+        assertEquals(CollectionStatus.DISABLED, second.getFirst().get("status"));
+        assertNull(second.getFirst().get("tags"));
+        assertEquals(1, third.size());
+        assertEquals(Set.of(), third.getFirst().get("tags"));
+        assertTrue(gateway.queryFields(List.of("label"), sameMarker, PageRequest.of(4, 1), Sort.asc("rank")).isEmpty());
+
+        var legacy = gateway.query(sameMarker,
+                PageRequest.of(2, 1), Sort.asc("rank"));
+        assertEquals(Set.of(), legacy.getFirst().get("tags"));
+    }
+
     protected void testRuntimeTableGatewayLikeIgnoreCaseAgainstDatabase() {
         RuntimeTableGateway gateway = new RuntimeTableGateway(
                 db,

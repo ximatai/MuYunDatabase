@@ -63,6 +63,49 @@ class RuntimeTableGatewayTest {
     }
 
     @Test
+    void shouldProjectOnlySelectedFieldsInOrderWithTypedValuesAndNulls() {
+        CapturingOperations operations = new CapturingOperations();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("v_status", "enabled");
+        row.put("RECORD_TITLE", null);
+        operations.queryResult = List.of(row);
+        RuntimeTableGateway gateway = new RuntimeTableGateway(operations, TableMeta.builder("public", "runtime_record")
+                .id("id", "id", ColumnType.VARCHAR, String.class)
+                .field("title", "record_title", ColumnType.VARCHAR, String.class)
+                .field("status", "v_status", ColumnType.VARCHAR, RuntimeStatus.class)
+                .build(), new RuntimeStatusCodeConverter());
+
+        var result = gateway.queryFields(List.of("title", "status"),
+                Criteria.of().eq("id", "r-1"), PageRequest.of(2, 5), Sort.desc("id"));
+
+        assertEquals(1, result.size());
+        assertEquals(List.of("title", "status"), List.copyOf(result.getFirst().keySet()));
+        assertNull(result.getFirst().get("title"));
+        assertEquals(RuntimeStatus.ENABLED, result.getFirst().get("status"));
+        assertEquals("SELECT \"record_title\", \"v_status\" FROM \"public\".\"runtime_record\" "
+                + "WHERE \"id\" = :p0 ORDER BY \"id\" DESC LIMIT :limit OFFSET :offset", operations.querySql);
+        assertEquals(Map.of("p0", "r-1", "limit", 5, "offset", 5), operations.queryParams);
+        assertNull(operations.rowSql);
+    }
+
+    @Test
+    void shouldRejectEmptyUnknownDuplicateOrUnmappedFieldProjectionBeforeQuerying() {
+        CapturingOperations operations = new CapturingOperations();
+        RuntimeTableGateway gateway = aggregateGateway(operations);
+        for (List<String> fields : List.<List<String>>of(List.of(), List.of("unknown"),
+                List.of("record_title"), List.of("title", "title"), List.of("title AS alias"))) {
+            var failure = assertThrows(OrmException.class,
+                    () -> gateway.queryFields(fields, Criteria.of(), PageRequest.of(1, 10)));
+            assertEquals(OrmException.Code.INVALID_CRITERIA, failure.getCode());
+        }
+        var legacy = new RuntimeTableGateway(operations, "public", "runtime_record", this::resolveColumn);
+        var failure = assertThrows(OrmException.class,
+                () -> legacy.queryFields(List.of("title"), Criteria.of(), PageRequest.of(1, 10)));
+        assertEquals(OrmException.Code.INVALID_MAPPING, failure.getCode());
+        assertNull(operations.querySql);
+    }
+
+    @Test
     void shouldCheckExistenceWithBoundCriteriaAndAConstantProjection() {
         CapturingOperations operations = new CapturingOperations();
         operations.rowResult = Map.of("1", 1);

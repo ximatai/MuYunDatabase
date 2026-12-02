@@ -465,6 +465,25 @@ RawSqlGuard denyLike = sql -> {
 };
 ```
 
+### 3.3 读取部分字段
+
+名录列表、批处理候选扫描和窄字段导出可以只读取所需列。已标注实体可复用现有元数据，
+运行时定义的表也可直接使用 `TableMeta.builder(...)`。以下示例需要包含 `queryFields` 的版本。
+
+```java
+TableMeta table = new EntityMetaResolver().resolve(UserEntity.class).asTableMeta();
+RuntimeTableGateway users = RuntimeTableGateway.of(db, table);
+List<Map<String, Object>> rows = users.queryFields(
+        List.of("id", "name"),
+        Criteria.of().gte("age", 18),
+        PageRequest.of(1, 50),
+        Sort.asc("age"), Sort.asc("id")
+);
+```
+
+这里的结果键是实体字段名 `id` 和 `name`，`age` 只参与筛选和排序。
+在显式 Jdbi 事务中，使用 `RuntimeTableGateway.of(ctx.getOperations(), table)` 读同一事务内的数据。
+
 ## 4. 参考
 
 1. 重构指南（DB 直调 / MyBatis-Plus）：[`REFACTOR_GUIDE.md`](REFACTOR_GUIDE.md)

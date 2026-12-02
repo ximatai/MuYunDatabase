@@ -4,10 +4,12 @@ import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Single-table Map gateway for runtime-defined records.
@@ -97,11 +99,66 @@ public class RuntimeTableGateway {
     }
 
     public List<Map<String, Object>> queryColumns(Criteria criteria, PageRequest pageRequest, Sort... sorts) {
+        return queryColumns("*", criteria, pageRequest, sorts);
+    }
+
+    /**
+     * Reads only the selected logical fields from a metadata-backed table in one query.
+     * Each row preserves the requested field order and includes selected null values.
+     * Criteria and sorts may reference fields outside the projection. Scope filters, stable
+     * ordering and the inclusion of the primary key are the caller's responsibility.
+     *
+     * @param fieldNames nonempty list of distinct logical names declared in the table metadata
+     * @param criteria row filters, including any tenant or soft-delete filters needed by the caller
+     * @param pageRequest offset and limit for the query
+     * @param sorts optional ordering
+     * @return projected rows keyed by logical field name
+     * @throws OrmException if the gateway has no table metadata or a selection is invalid
+     */
+    public List<Map<String, Object>> queryFields(List<String> fieldNames, Criteria criteria,
+                                                  PageRequest pageRequest, Sort... sorts) {
+        if (tableMeta == null) {
+            throw new OrmException(OrmException.Code.INVALID_MAPPING,
+                    "Field projection requires a TableMeta-backed RuntimeTableGateway");
+        }
+        if (fieldNames == null || fieldNames.isEmpty()) {
+            throw new OrmException(OrmException.Code.INVALID_CRITERIA, "Field projection must not be empty");
+        }
+        var selected = new HashSet<String>();
+        List<FieldMeta> fields = fieldNames.stream().map(name -> {
+            FieldMeta field = tableMeta.findByFieldName(name);
+            if (field == null) {
+                throw new OrmException(OrmException.Code.INVALID_CRITERIA, "Unknown projection field: " + name);
+            }
+            if (!selected.add(name)) {
+                throw new OrmException(OrmException.Code.INVALID_CRITERIA, "Duplicate projection field: " + name);
+            }
+            return field;
+        }).toList();
+        String selection = fields.stream()
+                .map(field -> SqlIdentifiers.quote(field.getColumnName(), databaseType()))
+                .collect(Collectors.joining(", "));
+        return queryColumns(selection, criteria, pageRequest, sorts).stream()
+                .map(row -> projectedRow(row, fields))
+                .toList();
+    }
+
+    private Map<String, Object> projectedRow(Map<String, Object> row, List<FieldMeta> fields) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (FieldMeta field : fields) {
+            Object value = columnValue(row, field.getColumnName());
+            result.put(field.getFieldName(), value == null ? null : fieldValue(value, field));
+        }
+        return result;
+    }
+
+    private List<Map<String, Object>> queryColumns(String selection, Criteria criteria,
+                                                    PageRequest pageRequest, Sort... sorts) {
         Objects.requireNonNull(criteria, "criteria must not be null");
         Objects.requireNonNull(pageRequest, "pageRequest must not be null");
         CompiledCriteria compiled = compile(criteria);
 
-        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(qualifiedTable());
+        StringBuilder sql = new StringBuilder("SELECT ").append(selection).append(" FROM ").append(qualifiedTable());
         if (!compiled.getSql().isBlank()) {
             sql.append(" WHERE ").append(compiled.getSql());
         }
@@ -232,7 +289,10 @@ public class RuntimeTableGateway {
     }
 
     private Object aggregateFieldValue(Object value, String fieldOrColumn) {
-        FieldMeta fieldMeta = resolveFieldMeta(fieldOrColumn);
+        return fieldValue(value, resolveFieldMeta(fieldOrColumn));
+    }
+
+    private Object fieldValue(Object value, FieldMeta fieldMeta) {
         if (fieldMeta == null) {
             return value;
         }
@@ -276,7 +336,7 @@ public class RuntimeTableGateway {
     private static Object columnValue(Map<String, Object> row, String alias) {
         if (row.containsKey(alias)) return row.get(alias);
         return row.entrySet().stream().filter(entry -> alias.equalsIgnoreCase(entry.getKey()))
-                .map(Map.Entry::getValue).findFirst().orElse(null);
+                .findFirst().map(Map.Entry::getValue).orElse(null);
     }
 
     public int patchWhere(Map<String, Object> patchValues, Map<String, Object> whereValues) {
@@ -326,15 +386,7 @@ public class RuntimeTableGateway {
         row.forEach((column, value) -> {
             FieldMeta fieldMeta = resolveFieldMetaByColumn(column);
             String fieldName = columnMapper.resolveFieldName(column);
-            Object fieldValue;
-            try {
-                fieldValue = fieldMeta == null ? value : FieldValueCodec.fromDatabaseValue(value, fieldMeta, valueConverter);
-            } catch (OrmException ex) {
-                throw ex;
-            } catch (RuntimeException ex) {
-                throw new OrmException(OrmException.Code.INVALID_ENTITY, ex.getMessage(), ex);
-            }
-            fields.put(fieldName, fieldValue);
+            fields.put(fieldName, fieldValue(value, fieldMeta));
         });
         return fields;
     }

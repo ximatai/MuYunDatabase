@@ -5,7 +5,9 @@ import net.ximatai.muyun.database.core.builder.ColumnType;
 import net.ximatai.muyun.database.core.builder.TableBuilder;
 import net.ximatai.muyun.database.core.builder.TableWrapper;
 import net.ximatai.muyun.database.core.orm.Criteria;
+import net.ximatai.muyun.database.core.orm.EntityMetaResolver;
 import net.ximatai.muyun.database.core.orm.PageRequest;
+import net.ximatai.muyun.database.core.orm.RuntimeTableGateway;
 import net.ximatai.muyun.database.core.orm.SimpleOrm;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.database.core.sql.SqlDialectExpressions;
@@ -84,6 +86,29 @@ public abstract class MuYunDatabaseUsageExamplesTestBase extends MuYunDatabaseTx
                 Sort.asc("i_age")
         );
         assertFalse(rows.isEmpty());
+    }
+
+    @Test
+    void exampleOrmLayer_projectAnnotatedEntityWithinJdbiTransaction() {
+        orm.ensureTable(OrmCustomIdEntity.class);
+        var metadata = new EntityMetaResolver().resolve(OrmCustomIdEntity.class).asTableMeta();
+        var entity = new OrmCustomIdEntity();
+        entity.bizId = UUID.randomUUID().toString();
+        entity.name = "projection-demo";
+        entity.age = 20;
+
+        var rollback = new IllegalStateException("rollback projection example");
+        var failure = assertThrows(IllegalStateException.class, () -> txRunner.inTransactionVoid(ctx -> {
+            ctx.getEntityManager().insert(entity);
+            var table = RuntimeTableGateway.of(ctx.getOperations(), metadata);
+            var rows = table.queryFields(List.of("bizId", "name"),
+                    Criteria.of().eq("bizId", entity.bizId), PageRequest.of(1, 10), Sort.asc("age"));
+
+            assertEquals(List.of(Map.of("bizId", entity.bizId, "name", entity.name)), rows);
+            throw rollback;
+        }));
+        assertSame(rollback, failure);
+        assertNull(orm.findById(OrmCustomIdEntity.class, entity.bizId));
     }
 
     @Test

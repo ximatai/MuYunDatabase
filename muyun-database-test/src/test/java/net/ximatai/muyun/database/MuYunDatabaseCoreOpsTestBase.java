@@ -56,6 +56,12 @@ public abstract class MuYunDatabaseCoreOpsTestBase extends MuYunDatabaseBaseTest
 
     @Test
     @Override
+    protected void testRuntimeTableGatewayFieldProjectionAgainstDatabase() {
+        super.testRuntimeTableGatewayFieldProjectionAgainstDatabase();
+    }
+
+    @Test
+    @Override
     protected void testRuntimeTableGatewayLikeIgnoreCaseAgainstDatabase() {
         super.testRuntimeTableGatewayLikeIgnoreCaseAgainstDatabase();
     }

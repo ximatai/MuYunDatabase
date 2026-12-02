@@ -133,6 +133,9 @@ MySQL 的 `UNIQUE` 约束与其唯一索引共用物理对象，因此 `UniqueCo
 8. 当 `RuntimeTableGateway` 使用 `TableMeta` 或双向 `RuntimeColumnMapper` 构造时，`query/list/pageQuery` 默认返回逻辑字段 Map；需要物理列 Map 时使用 `queryColumns/listColumns/pageQueryColumns`。
 9. 旧的单向 `CriteriaColumnResolver` 构造方式保持兼容，只提供字段到物理列解析，不承诺集合 Criteria 和字段级集合 codec；`query/list/pageQuery` 返回底层物理列 Map。
 10. `RuntimeTableGateway` 遇到未知字段或不安全列名时直接拒绝；`insert` 无有效字段时直接拒绝。
+    `queryFields(fieldNames, criteria, pageRequest, sorts)` 仅支持 `TableMeta` 已声明的非空、无重复逻辑字段列表。
+    查询只读取选定列，结果按请求顺序保留逻辑字段名、字段转换与 SQL NULL。筛选与排序可使用未选字段。
+    调用方显式选择主键并提供租户、软删除条件及分页所需的稳定排序。
 11. `Set<String>` 字段默认推断为 `ColumnType.SET`，使用 CSV 语义存入 `text` 列。
 12. `ColumnType.SET` 写入时不允许元素包含英文逗号 `,`（否则拒绝写入），以避免 CSV 不可逆解析。
 13. `ColumnType.SET` 支持集合 Criteria 查询，但属于 CSV 兼容路径；复杂、高频集合查询建议优先使用 `ColumnType.JSON_SET`。
