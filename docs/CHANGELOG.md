@@ -4,6 +4,7 @@
 
 ## 3.26.26
 
+- 新增 `RuntimeTableGateway.exists(Criteria)`，复用现有字段映射和参数绑定，至多读取一条常量行来判断物理记录是否存在。
 - 新增 `ConstraintViolationClassifier`，统一识别 PostgreSQL 和 MySQL 的唯一约束和非空约束错误。驱动提供结构化诊断时，结果可附带约束名或列名。
 - Quarkus 扩展和独立消费者升级到 `3.40.1.2` LTS。直接使用的 Jackson 升到 `2.22.3`，Quarkus Gradle 插件构建类路径也使用该补丁版本。Quarkus 应用运行时依旧由 Quarkus BOM 管理。
 - 根项目和 Spring Boot 消费者样例的 PostgreSQL JDBC 驱动升级到 `42.7.15`。Quarkus 应用中的驱动版本由 Quarkus BOM 管理。

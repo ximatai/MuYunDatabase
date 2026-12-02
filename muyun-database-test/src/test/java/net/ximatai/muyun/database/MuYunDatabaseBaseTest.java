@@ -814,6 +814,8 @@ public abstract class MuYunDatabaseBaseTest {
                 new CollectionStatusCodeConverter()
         );
 
+        assertFalse(gateway.exists(Criteria.of()));
+
         gateway.insert(Map.of(
                 "marker", marker,
                 "csvTags", new LinkedHashSet<>(List.of("red", "blue")),
@@ -829,6 +831,12 @@ public abstract class MuYunDatabaseBaseTest {
                 "csvTags", new LinkedHashSet<>(),
                 "jsonStatuses", new LinkedHashSet<>()
         ));
+
+        assertTrue(gateway.exists(Criteria.of()));
+        assertTrue(gateway.exists(Criteria.of().eq("marker", marker).contains("jsonStatuses", CollectionStatus.ENABLED)));
+        assertTrue(gateway.exists(Criteria.of().eq("v_marker", marker).contains("json_statuses", CollectionStatus.DISABLED)));
+        assertFalse(gateway.exists(Criteria.of().eq("marker", marker).contains("jsonStatuses", CollectionStatus.ENABLED)
+                .contains("csvTags", "green")));
 
         assertEquals(1L, gateway.count(Criteria.of().eq("marker", marker).contains("csvTags", "red")));
         assertEquals(1L, gateway.count(Criteria.of().eq("marker", marker).containsAny(
