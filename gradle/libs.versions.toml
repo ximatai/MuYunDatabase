@@ -37,6 +37,7 @@ spring-boot-configuration-processor = { module = "org.springframework.boot:sprin
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test", version.ref = "spring-boot" }
 spring-jdbc = { module = "org.springframework:spring-jdbc", version = "7.0.8" }
 spring-tx = { module = "org.springframework:spring-tx", version = "7.0.8" }
+jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
 plexus-utils = { module = "org.codehaus.plexus:plexus-utils", version.ref = "plexus-utils" }
