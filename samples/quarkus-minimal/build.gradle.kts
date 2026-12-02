@@ -1,3 +1,10 @@
+buildscript {
+    dependencies {
+        val catalog = project.extensions.getByType<VersionCatalogsExtension>().named("libs")
+        classpath(platform(catalog.findLibrary("jackson-bom").orElseThrow()))
+    }
+}
+
 plugins {
     java
     id("io.quarkus") version "3.40.1.2"

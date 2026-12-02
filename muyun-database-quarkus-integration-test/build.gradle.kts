@@ -1,4 +1,9 @@
 buildscript {
+    dependencies {
+        val catalog = project.extensions.getByType<VersionCatalogsExtension>().named("libs")
+        // Align Jackson in Quarkus Dev Tools without changing application configurations.
+        classpath(platform(catalog.findLibrary("jackson-bom").orElseThrow()))
+    }
     configurations.classpath {
         resolutionStrategy.force("org.codehaus.plexus:plexus-utils:4.0.3")
     }
