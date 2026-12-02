@@ -10,6 +10,8 @@ import net.ximatai.muyun.database.core.builder.Column;
 import net.ximatai.muyun.database.core.builder.ColumnType;
 import net.ximatai.muyun.database.core.builder.TableBuilder;
 import net.ximatai.muyun.database.core.builder.TableWrapper;
+import net.ximatai.muyun.database.core.exception.ConstraintViolation;
+import net.ximatai.muyun.database.core.exception.ConstraintViolationClassifier;
 import net.ximatai.muyun.database.core.exception.MuYunDatabaseException;
 import net.ximatai.muyun.database.core.metadata.DBColumn;
 import net.ximatai.muyun.database.core.metadata.DBIndex;
@@ -31,9 +33,12 @@ import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.jdbi.v3.core.statement.Slf4JSqlLogger;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.postgresql.util.PSQLException;
 import org.testcontainers.containers.JdbcDatabaseContainer;
 
 import javax.sql.DataSource;
@@ -42,6 +47,7 @@ import java.sql.Connection;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -50,6 +56,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -109,6 +116,48 @@ public abstract class MuYunDatabaseBaseTest {
     void beforeEach() {
         // 每次测试前都对齐 basic 表基线结构，避免测试间顺序耦合
         ensureBasicTable();
+    }
+
+    @Test
+    void classifiesDuplicateConstraintFromJdbiWrite() {
+        db.execute("create table constraint_test_unique (code varchar(40), constraint uq_test_code unique (code))");
+        db.execute("insert into constraint_test_unique values (?)", "private-duplicate-value");
+        var failure = assertThrows(UnableToExecuteStatementException.class,
+                () -> db.execute("insert into constraint_test_unique values (?)", "private-duplicate-value"));
+        boolean postgres = getDatabaseType() == DatabaseType.POSTGRESQL;
+        SQLException original = postgres ? assertInstanceOf(PSQLException.class, failure.getCause())
+                : assertInstanceOf(SQLIntegrityConstraintViolationException.class, failure.getCause());
+        assertEquals(postgres ? "23505" : "23000", original.getSQLState());
+        if (!postgres) {
+            assertEquals(1062, original.getErrorCode());
+        }
+
+        var violation = ConstraintViolationClassifier.classify(failure, db.getDBInfo().getDatabaseType()).orElseThrow();
+        assertEquals(ConstraintViolation.Kind.UNIQUE, violation.kind());
+        assertEquals(postgres ? Optional.of("uq_test_code") : Optional.empty(), violation.constraintName());
+        assertTrue(violation.columnName().isEmpty());
+        assertEquals("ConstraintViolation[kind=UNIQUE]", violation.toString());
+        assertSame(original, failure.getCause());
+    }
+
+    @Test
+    void classifiesNotNullConstraintFromJdbiWrite() {
+        db.execute("create table constraint_test_not_null (required_code varchar(40) not null)");
+        var failure = assertThrows(UnableToExecuteStatementException.class,
+                () -> db.execute("insert into constraint_test_not_null values (null)"));
+        boolean postgres = getDatabaseType() == DatabaseType.POSTGRESQL;
+        SQLException original = postgres ? assertInstanceOf(PSQLException.class, failure.getCause())
+                : assertInstanceOf(SQLIntegrityConstraintViolationException.class, failure.getCause());
+        assertEquals(postgres ? "23502" : "23000", original.getSQLState());
+        if (!postgres) {
+            assertEquals(1048, original.getErrorCode());
+        }
+
+        var violation = ConstraintViolationClassifier.classify(failure, db.getDBInfo().getDatabaseType()).orElseThrow();
+        assertEquals(ConstraintViolation.Kind.NOT_NULL, violation.kind());
+        assertTrue(violation.constraintName().isEmpty());
+        assertEquals(postgres ? Optional.of("required_code") : Optional.empty(), violation.columnName());
+        assertSame(original, failure.getCause());
     }
 
     protected void testGetDBInfo() {
