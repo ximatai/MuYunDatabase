@@ -9,7 +9,7 @@ export async function waitForPublication({
   token,
   password,
   publish = false,
-  timeoutMs = 15 * 60 * 1000,
+  timeoutMs = 30 * 60 * 1000,
   fetchRequest = fetch,
   sleep = setTimeout,
   now = Date.now,

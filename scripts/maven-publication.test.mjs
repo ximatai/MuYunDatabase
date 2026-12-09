@@ -308,6 +308,27 @@ test("final success requires PUBLISHED, using the same authenticated deployment 
   );
 });
 
+test("the default publication wait allows a deployment to finish after 15 minutes", async () => {
+  const { options } = polling([]);
+  const publishedAt = 16 * 60 * 1000;
+  let time = 0;
+  delete options.timeoutMs;
+  options.now = () => time;
+  options.sleep = async (delay) => {
+    time += delay;
+  };
+  options.fetchRequest = async () => ({
+    ok: true,
+    json: async () => ({
+      deploymentId,
+      deploymentState: time < publishedAt ? "PUBLISHING" : "PUBLISHED",
+    }),
+  });
+
+  await waitForPublication(options);
+  assert.equal(time, publishedAt);
+});
+
 test("temporary reads retry without uploading", async () => {
   const { options, calls } = polling([
     new Error("network"),
