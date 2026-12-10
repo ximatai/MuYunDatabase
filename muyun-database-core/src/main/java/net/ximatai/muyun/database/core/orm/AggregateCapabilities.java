@@ -43,7 +43,7 @@ final class AggregateCapabilities {
         };
     }
 
-    private static boolean isGroupable(ColumnType columnType) {
+    static boolean isGroupable(ColumnType columnType) {
         return isComparableScalar(columnType) || columnType == ColumnType.BOOLEAN;
     }
 
