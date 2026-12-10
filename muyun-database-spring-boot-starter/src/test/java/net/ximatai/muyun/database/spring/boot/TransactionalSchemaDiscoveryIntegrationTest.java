@@ -9,10 +9,12 @@ import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.orm.DefaultSimpleEntityManager;
 import net.ximatai.muyun.database.core.orm.MigrationOptions;
 import net.ximatai.muyun.database.core.orm.OrmException;
+import net.ximatai.muyun.database.core.orm.RuntimeTableGateway;
 import net.ximatai.muyun.database.core.orm.SchemaManager;
 import net.ximatai.muyun.database.jdbi.JdbiDatabaseOperations;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
 import net.ximatai.muyun.database.jdbi.JdbiTransactionRunner;
+import net.ximatai.muyun.database.jdbi.JdbiWrites;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterEach;
@@ -23,14 +25,18 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -53,17 +59,24 @@ class TransactionalSchemaDiscoveryIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        HikariConfig config = new HikariConfig();
-        config.setJdbcUrl(POSTGRES.getJdbcUrl());
-        config.setUsername(POSTGRES.getUsername());
-        config.setPassword(POSTGRES.getPassword());
-        dataSource = new HikariDataSource(config);
+        dataSource = new HikariDataSource(poolConfig());
         jdbi = Jdbi.create(new TransactionAwareDataSourceProxy(dataSource));
+        JdbiWrites.detectExternalTransaction(jdbi, () ->
+                TransactionSynchronizationManager.isActualTransactionActive()
+                        && TransactionSynchronizationManager.hasResource(dataSource));
         loader = new HookedLoader(jdbi);
         operations = new JdbiDatabaseOperations<>(jdbi, loader, String.class, "id");
         manager = new MuYunSchemaManager(new DefaultSimpleEntityManager(operations), MigrationOptions.execute(), operations);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         tableName = "discovery_" + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private static HikariConfig poolConfig() {
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(POSTGRES.getJdbcUrl());
+        config.setUsername(POSTGRES.getUsername());
+        config.setPassword(POSTGRES.getPassword());
+        return config;
     }
 
     @AfterEach
@@ -190,6 +203,102 @@ class TransactionalSchemaDiscoveryIntegrationTest {
         assertFalse(otherConnectionSeesTable());
         runner.inTransactionVoid(tx -> assertTrue(new SchemaManager(tx.getOperations()).ensureTable(model())));
         assertTrue(otherConnectionSeesTable());
+    }
+
+    @Test
+    void coldTableMetadataDoesNotBlockTheOnlyConnectionHolder() throws Exception {
+        operations.execute("create table " + tableName + " (id varchar primary key)");
+        HikariConfig config = poolConfig();
+        config.setMaximumPoolSize(1);
+        config.setConnectionTimeout(10_000);
+        try (var pool = new HikariDataSource(config); var workers = Executors.newFixedThreadPool(2)) {
+            Jdbi singleConnection = Jdbi.create(pool);
+            var table = new JdbiMetaDataLoader(singleConnection).getDBInfo().getDefaultSchema().getTable(tableName);
+            var connectionHeld = new CountDownLatch(1);
+            var readOnHeldConnection = new CountDownLatch(1);
+            var holder = workers.submit(() -> singleConnection.withHandle(handle -> {
+                connectionHeld.countDown();
+                assertTrue(readOnHeldConnection.await(5, TimeUnit.SECONDS));
+                return table.getColumnMap();
+            }));
+            var waiter = workers.submit(() -> {
+                assertTrue(connectionHeld.await(5, TimeUnit.SECONDS));
+                return table.getColumnMap();
+            });
+
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (pool.getHikariPoolMXBean().getThreadsAwaitingConnection() == 0
+                        && System.nanoTime() < deadline) {
+                    Thread.sleep(5);
+                }
+                assertEquals(1, pool.getHikariPoolMXBean().getThreadsAwaitingConnection());
+            } finally {
+                readOnHeldConnection.countDown();
+            }
+            var columns = holder.get(3, TimeUnit.SECONDS);
+            assertEquals(Set.of("id"), columns.keySet());
+            assertSame(columns, waiter.get(3, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void resetThenBatchWriteInExplicitTransactionDoesNotPublishUncommittedTable() {
+        var plainJdbi = Jdbi.create(dataSource);
+        var plainLoader = new JdbiMetaDataLoader(plainJdbi);
+        var runner = new JdbiTransactionRunner<>(plainJdbi, plainLoader, String.class, "id");
+        assertFalse(plainLoader.getDBInfo().getDefaultSchema().containsTable(tableName));
+
+        plainJdbi.useHandle(handle -> {
+            runner.inTransactionVoid(tx -> {
+                var txOperations = tx.getOperations();
+                txOperations.execute("create table " + tableName + " (id varchar primary key, code varchar)");
+                txOperations.resetDBInfo();
+                DBInfo snapshot = txOperations.getDBInfo();
+                assertFalse(onOtherThread(() -> plainLoader.getDBInfo().getDefaultSchema().containsTable(tableName)));
+                var table = snapshot.getDefaultSchema().getTable(tableName);
+                assertEquals(Set.of("id", "code"), table.getColumnMap().keySet());
+                assertEquals(List.of("id"), table.getPrimaryKey().columns());
+                assertSame(snapshot, txOperations.getDBInfo());
+                var gateway = new RuntimeTableGateway(txOperations, "public", tableName, field -> field);
+                assertEquals(2, gateway.insertBatch(List.of(Map.of("id", "one"), Map.of("id", "two")), 1)
+                        .totalAffectedRows().orElseThrow());
+                txOperations.resetDBInfo();
+                assertNotSame(snapshot, txOperations.getDBInfo());
+                tx.getHandle().rollback();
+            });
+            handle.useTransaction(next -> assertFalse(plainLoader.getDBInfo().getDefaultSchema().containsTable(tableName)));
+        });
+
+        assertFalse(plainLoader.getDBInfo().getDefaultSchema().containsTable(tableName));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void springTransactionDoesNotPopulateLazyPropertiesOfRetainedSharedTable(boolean warm) {
+        operations.execute("create table " + tableName + " (id varchar primary key)");
+        DBInfo shared = operations.getDBInfo();
+        var retained = shared.getDefaultSchema().getTable(tableName);
+        if (warm) {
+            assertEquals(Set.of("id"), retained.getColumnMap().keySet());
+            assertEquals(List.of("id"), retained.getPrimaryKey().columns());
+        }
+
+        DBInfo transactionSnapshot = transactions.execute(status -> {
+            operations.execute("alter table " + tableName + " drop constraint " + tableName + "_pkey");
+            operations.execute("alter table " + tableName + " add column new_id varchar primary key");
+            assertEquals(Set.of("id", "new_id"), retained.getColumnMap().keySet());
+            assertEquals(List.of("new_id"), retained.getPrimaryKey().columns());
+            var local = operations.getDBInfo();
+            assertEquals(List.of("new_id"), local.getDefaultSchema().getTable(tableName).getPrimaryKey().columns());
+            status.setRollbackOnly();
+            return local;
+        });
+
+        assertSame(shared, operations.getDBInfo());
+        assertEquals(Set.of("id"), retained.getColumnMap().keySet());
+        assertEquals(List.of("id"), retained.getPrimaryKey().columns());
+        assertNotSame(shared, transactionSnapshot);
     }
 
     @Test

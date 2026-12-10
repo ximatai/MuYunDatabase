@@ -38,17 +38,20 @@ final class BatchWriter {
         if (input.isEmpty()) {
             return new BatchWriteResult<>(List.of());
         }
-        // Snapshot the input container. Prepare values on the execution handle so JDBC
-        // arrays and other connection-bound values belong to the executing transaction.
         List<T> rows = new ArrayList<>(input);
-        return operations.inWriteBatch(tx -> {
-            DBTable table = tx.resolveTable(schema, tableName);
-            DBInfo.Type dialect = tx.getDBInfo().getDatabaseType();
-            var primaryKey = table.getPrimaryKey();
-            if (primaryKey == null || !primaryKey.columns().equals(List.of(pkName))) {
-                throw new IllegalArgumentException("Batch writes require the mapped single-column primary key: " + pkName);
-            }
+        // An existing transaction supplies its own metadata. A standalone batch
+        // can reuse committed metadata before it starts its write transaction.
+        DBTable resolved = operations.resolveTable(schema, tableName);
+        DBInfo.Type dialect = operations.getDBInfo().getDatabaseType();
+        var primaryKey = resolved.getPrimaryKey();
+        if (primaryKey == null || !primaryKey.columns().equals(List.of(pkName))) {
+            throw new IllegalArgumentException("Batch writes require the mapped single-column primary key: " + pkName);
+        }
+        DBTable table = resolved.withColumnSnapshot();
 
+        // Prepare values on the execution handle so JDBC arrays and other
+        // connection-bound values belong to the executing transaction.
+        return operations.inWriteBatch(tx -> {
             var keys = new HashSet<Object>();
             List<Plan<ID>> plans = new ArrayList<>(rows.size());
             for (int index = 0; index < rows.size(); index++) {

@@ -108,6 +108,18 @@ class QuarkusPostgresMatrixIntegrationTest {
     }
 
     @Test
+    void postgresDoesNotShareMetadataForRolledBackDdl() {
+        requirePostgres();
+        String tableName = "pg_tx_metadata_probe";
+        assertFalse(operations.getDBInfo().getDefaultSchema().containsTable(tableName));
+
+        var failure = assertThrows(IllegalStateException.class, () -> txService.createTableThenRollback(tableName));
+        assertEquals("force metadata rollback", failure.getMessage());
+
+        assertFalse(operations.getDBInfo().getDefaultSchema().containsTable(tableName));
+    }
+
+    @Test
     void postgresSchemaManagerCreatesMigratesAndSkipsWhenAligned() {
         requirePostgres();
         operations.execute("drop table if exists public.pg_schema_migration_test");
@@ -170,6 +182,15 @@ class QuarkusPostgresMatrixIntegrationTest {
 
         @Inject
         IDatabaseOperations operations;
+
+        @Transactional
+        public void createTableThenRollback(String tableName) {
+            operations.execute("create table public." + tableName + " (id varchar primary key)");
+            operations.resetDBInfo();
+            var table = operations.getDBInfo().getDefaultSchema().getTable(tableName);
+            assertEquals(List.of("id"), table.getPrimaryKey().columns());
+            throw new IllegalStateException("force metadata rollback");
+        }
 
         void prepareSchema() {
             operations.execute("create table if not exists public.pg_tx_sql(id varchar(64) primary key, v_name varchar(64))");
