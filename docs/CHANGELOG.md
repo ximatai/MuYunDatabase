@@ -4,6 +4,10 @@
 
 ## 待发布
 
+- Spring 多数据源场景中，独立批写按目标连接的事务状态执行。将连接池配置为手动提交时，由该数据源自己的事务管理器负责提交或回滚。[配置示例](BATCH_WRITES.md)
+- PostgreSQL 普通继承父表无法保证可见记录的主键唯一，游标读取会报告映射错误。声明式分区表仍可续读。批量查键现在每个分块只引用一次目标表。[兼容边界与执行计划](SINGLE_TABLE_READS.md)
+- Jdbi 将事务内读取的元数据与共享缓存隔离。并发加载列、索引及约束时，表对象在等待连接期间允许其他线程继续读取。
+
 - Spring Boot 与 Quarkus 共用 Repository 分派，支持混合 Repository 的 `@SqlBatch`。实体与运行时表支持分块写入及逐行结果，已加入事务的写入由事务所有者决定是否重试。[批量写入契约](BATCH_WRITES.md)
 
 - 静态实体和运行态表支持按游标续读、字段投影、分块查键与分组。单表聚合支持 HAVING、排序、Top N 和按组分页。使用 Java record pattern 解构 `AggregateQuery` 的代码需要适配新增组件。[读取契约及兼容说明](SINGLE_TABLE_READS.md)
