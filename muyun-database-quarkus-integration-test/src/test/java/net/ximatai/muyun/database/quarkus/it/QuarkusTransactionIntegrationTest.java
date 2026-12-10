@@ -2,6 +2,7 @@ package net.ximatai.muyun.database.quarkus.it;
 
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -10,6 +11,10 @@ import net.ximatai.muyun.database.core.annotation.Column;
 import net.ximatai.muyun.database.core.annotation.Id;
 import net.ximatai.muyun.database.core.annotation.Table;
 import net.ximatai.muyun.database.core.builder.ColumnType;
+import net.ximatai.muyun.database.core.orm.AggregateQuery;
+import net.ximatai.muyun.database.core.orm.Criteria;
+import net.ximatai.muyun.database.core.orm.PageRequest;
+import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.database.core.orm.EntityDao;
 import net.ximatai.muyun.database.quarkus.MuYunRepository;
 import org.jdbi.v3.sqlobject.customizer.Bind;
@@ -29,11 +34,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Tag("quarkus-it")
 @QuarkusTest
+@TestProfile(QuarkusPostgresMatrixIntegrationTest.PostgresProfile.class)
 @QuarkusTestResource(value = PostgresTestResource.class, restrictToAnnotatedClass = true)
 class QuarkusTransactionIntegrationTest {
 
     @Inject
     TxProbeService service;
+
+    @Test
+    void mappedRepositoryExecutesSeekLookupAndAggregation() {
+        service.prepareSchema();
+        service.verifyRepositoryReadOperations();
+    }
 
     @Test
     void transactionalServiceRollsBackEntityDaoAndSqlObjectWrites() {
@@ -78,6 +90,28 @@ class QuarkusTransactionIntegrationTest {
             repository.insertSql(UUID.randomUUID().toString(), "sql_row");
             repository.insert(new TxProbeEntity(UUID.randomUUID().toString(), "orm_row"));
             throw new RuntimeException("force rollback");
+        }
+
+        void verifyRepositoryReadOperations() {
+            repository.insertBatch(List.of(new TxProbeEntity("a", "orm"), new TxProbeEntity("b", "orm")), 2);
+            Criteria criteria = Criteria.of().eq("name", "orm");
+            Sort byId = Sort.asc("id");
+            var page = PageRequest.of(1, 1);
+            assertEquals(List.of(Map.of("id", "a")), repository.queryFields(List.of("id"), criteria, page, byId));
+            var first = repository.seek(criteria, 1, null, byId);
+            assertEquals(1, first.records().size());
+            assertEquals(List.of(Map.of("id", "b")), repository
+                    .seekFields(List.of("id"), criteria, 1, first.nextCursor(), byId).records());
+            assertEquals(java.util.Set.of("a", "b"),
+                    repository.findByKeys("id", List.of("b", "a", "missing"), criteria, 1).keySet());
+            assertEquals(Map.of("a", Map.of("id", "a")),
+                    repository.findFieldsByKeys("id", List.of("a"), List.of("id"), criteria, 1));
+            assertEquals(2, repository.groupByKeys("name", List.of("orm"), criteria, 1).get("orm").size());
+            assertEquals(2, repository.groupFieldsByKeys("name", List.of("orm"),
+                    List.of("id"), criteria, 1).get("orm").size());
+            var aggregate = AggregateQuery.builder().groupBy("name").count("total").build();
+            assertEquals(2L, repository.aggregateResult(criteria, aggregate).rows().getFirst().value("total"));
+            assertEquals(1L, repository.pageAggregate(criteria, aggregate, page).getTotal());
         }
 
         void failStandaloneSqlBatch() {

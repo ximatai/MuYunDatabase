@@ -49,15 +49,20 @@ public abstract class MuYunDatabaseTxAndPluginTestBase extends MuYunDatabaseOrmT
         createBatchTable();
         var repository = new DefaultCrudRepository<BatchEntity, Long>(BatchEntity.class, orm);
         var generatedOnly = new BatchEntity(null, "generated");
+        var generatedAlso = new BatchEntity(null, "also generated");
         var explicit = new BatchEntity(100L, "explicit");
         var defaultOnly = new BatchEntity(null, null);
-        var inserted = repository.insertBatch(List.of(generatedOnly, explicit, defaultOnly), 2);
-        assertEquals(3, inserted.totalAffectedRows().orElseThrow());
-        assertEquals(100L, inserted.rows().get(1).id());
+        var inserted = repository.insertBatch(List.of(generatedOnly, generatedAlso, explicit, defaultOnly), 2);
+        assertEquals(4, inserted.totalAffectedRows().orElseThrow());
+        assertEquals("generated", repository.findById(inserted.rows().get(0).id()).label);
+        assertEquals("also generated", repository.findById(inserted.rows().get(1).id()).label);
+        assertEquals(100L, inserted.rows().get(2).id());
         assertNull(generatedOnly.id, "batch insert keeps the input reusable after a rollback");
-        assertEquals("default label", repository.findById(inserted.rows().get(2).id()).label);
+        assertEquals("default label", repository.findById(inserted.rows().get(3).id()).label);
 
         var runtime = new RuntimeTableGateway(db, null, "write_batch_probe", field -> field);
+        Object runtimeId = runtime.insertBatch(List.of(Map.of("label", "generated at runtime")), 2).rows().getFirst().id();
+        assertEquals("generated at runtime", repository.findById(((Number) runtimeId).longValue()).label);
         var changed = runtime.updateByIdBatch(List.of(
                 Map.of("id", 100L, "label", "updated"),
                 Map.of("id", 200L, "label", "missing")), 1);

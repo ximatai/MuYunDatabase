@@ -29,7 +29,7 @@ OptionalLong affectedRows = updated.totalAffectedRows();
 int[] insertUsers(@Bind("id") List<String> ids, @Bind("name") List<String> names);
 ```
 
-Spring 和 Quarkus 的 `@MuYunRepository` 代理支持 Jdbi 的 `@SqlBatch` 和 `@BatchChunkSize`，保留 Jdbi 的参数、返回值和异常约定。默认 `transactional = true` 时，代理在没有外层事务的情况下为整个方法开启一个事务，覆盖所有块。`transactional = false` 时，调用方负责事务边界，独立调用的前块可以先提交。SQL Object 可接受一次性迭代器和自定义绑定，因此代理只执行一次。直接用 Jdbi `attach` 或 `onDemand` 取得的 SQL Object 保留 Jdbi 原有分块行为，可用 Jdbi 事务包住整个调用。
+Spring 和 Quarkus 在启动时应用相同的 Repository 方法签名校验。两个框架的 `@MuYunRepository` 代理支持 Jdbi 的 `@SqlBatch` 和 `@BatchChunkSize`，保留 Jdbi 的参数和异常约定，返回值须在方法内读取完毕，例如 `int[]` 或生成键列表。默认 `transactional = true` 时，代理在没有外层事务的情况下为整个方法开启一个事务，覆盖所有块。`transactional = false` 时，调用方负责事务边界，独立调用的前块可以先提交。SQL Object 可接受一次性迭代器和自定义绑定，因此代理只执行一次。直接用 Jdbi `attach` 或 `onDemand` 取得的 SQL Object 保留 Jdbi 原有分块行为，可用 Jdbi 事务包住整个调用。
 
 ## 事务所有权
 

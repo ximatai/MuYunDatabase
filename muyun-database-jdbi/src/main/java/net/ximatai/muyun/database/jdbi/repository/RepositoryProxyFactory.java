@@ -16,6 +16,7 @@ import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.database.jdbi.repository.EntityDaoTypeResolver.EntityDaoTypes;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.mapper.reflect.BeanMapper;
+import org.jdbi.v3.core.result.ResultIterable;
 import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
@@ -30,11 +31,13 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.BaseStream;
 
 /** Shared repository validation and dispatch. Frameworks own discovery and bean lifecycle. */
 public final class RepositoryProxyFactory {
@@ -134,22 +137,28 @@ public final class RepositoryProxyFactory {
             if (jdbi == null) {
                 throw new IllegalStateException("Jdbi SQL Object annotations require Jdbi bean: " + method);
             }
+            Class<?> result = method.getReturnType();
+            if (method.isAnnotationPresent(SqlBatch.class)
+                    && (Iterator.class.isAssignableFrom(result) || BaseStream.class.isAssignableFrom(result)
+                    || ResultIterable.class.isAssignableFrom(result))) {
+                throw new IllegalStateException("Repository @SqlBatch must return a materialized result: " + method);
+            }
         }
 
         private Object invokeViaJdbi(Method method, Object[] args) throws Throwable {
+            SqlBatch batch = method.getAnnotation(SqlBatch.class);
+            if (batch != null) {
+                return JdbiWrites.execute(jdbi, batch.transactional(), false,
+                        handle -> invokeAttached(handle, method, args));
+            }
             try {
-                SqlBatch batch = method.getAnnotation(SqlBatch.class);
-                if (batch != null) {
-                    return JdbiWrites.execute(jdbi, batch.transactional(), false,
-                            handle -> invokeAttached(handle, method, args));
-                }
                 if (entityDaoDelegate != null) {
                     return jdbi.withHandle(handle -> invokeAttached(handle, method, args));
                 }
                 return jdbi.withExtension(daoType, extension -> invokeSqlMethod(method, extension, args));
             } catch (RuntimeException ex) {
                 Throwable cause = ex.getCause();
-                if (cause != null && !(cause instanceof RuntimeException) && !(cause instanceof java.sql.SQLException)) {
+                if (cause != null && !(cause instanceof RuntimeException)) {
                     throw cause;
                 }
                 throw ex;

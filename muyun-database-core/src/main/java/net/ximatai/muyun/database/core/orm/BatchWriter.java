@@ -29,7 +29,8 @@ final class BatchWriter {
                                               List<? extends T> input,
                                               int chunkSize,
                                               Operation operation,
-                                              Function<T, Map<String, Object>> mapper) {
+                                              Function<T, Map<String, Object>> mapper,
+                                              Function<Object, ID> explicitKeyMapper) {
         Objects.requireNonNull(input, "batch input");
         if (chunkSize <= 0) {
             throw new IllegalArgumentException("chunkSize must be positive");
@@ -60,8 +61,8 @@ final class BatchWriter {
                         values.remove(pkName);
                     }
                     Map<String, Object> transformed = new TreeMap<>(tx.transformDataForDB(table, values));
-                    ID id = keyType.cast(values.get(pkName));
                     Object databaseKey = transformed.get(pkName);
+                    ID id = databaseKey == null ? null : explicitKeyMapper.apply(values.get(pkName));
                     if (databaseKey == null && operation != Operation.INSERT) {
                         throw new IllegalArgumentException("The primary key value must not be null");
                     }
@@ -124,6 +125,10 @@ final class BatchWriter {
                                 new IllegalStateException("JDBC reported batch entry failure: " + counts[index]));
                     }
                     ID id = first.generatedKey() ? generated.get(index) : plans.get(from + index).id();
+                    if (id == null) {
+                        throw new BatchWriteException(from + index, from + index + 1,
+                                new IllegalStateException("JDBC returned an empty generated key"));
+                    }
                     results.add(new BatchWriteResult.Row<>(id, counts[index]));
                 }
             } catch (BatchWriteException ex) {

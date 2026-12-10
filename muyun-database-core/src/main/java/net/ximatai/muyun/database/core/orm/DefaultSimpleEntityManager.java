@@ -174,7 +174,8 @@ public class DefaultSimpleEntityManager implements SimpleEntityManager {
         return BatchWriter.write(operations, schema(meta), meta.getTableName(), meta.getIdColumnName(),
                 keyType, entities, chunkSize, operation,
                 entity -> EntityMapper.toMap(meta, entityType.cast(Objects.requireNonNull(entity, "batch entity")),
-                        operation != BatchWriter.Operation.INSERT, true, valueConverter));
+                        operation != BatchWriter.Operation.INSERT, true, valueConverter),
+                id -> keyType.cast(FieldValueCodec.fromDatabaseValue(id, meta.getIdField(), valueConverter)));
     }
 
     @Override

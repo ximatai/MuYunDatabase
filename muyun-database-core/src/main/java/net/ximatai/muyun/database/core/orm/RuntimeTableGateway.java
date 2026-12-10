@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -111,7 +112,8 @@ public class RuntimeTableGateway {
                                                 BatchWriter.Operation operation) {
         return BatchWriter.write(operations, schema, tableName, primaryKeyColumnName(), Object.class,
                 rows, chunkSize, operation,
-                row -> toColumnMap(Objects.requireNonNull(row, "batch row"), OrmException.Code.INVALID_ENTITY));
+                row -> toColumnMap(Objects.requireNonNull(row, "batch row"), OrmException.Code.INVALID_ENTITY),
+                Function.identity());
     }
 
     public List<Map<String, Object>> query(Criteria criteria, PageRequest pageRequest, Sort... sorts) {

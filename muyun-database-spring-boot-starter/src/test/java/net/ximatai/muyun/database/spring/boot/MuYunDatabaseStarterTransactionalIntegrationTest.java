@@ -4,6 +4,10 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.builder.Index;
+import net.ximatai.muyun.database.core.orm.AggregateQuery;
+import net.ximatai.muyun.database.core.orm.Criteria;
+import net.ximatai.muyun.database.core.orm.PageRequest;
+import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.database.core.orm.MuYunEntitySchemaCustomizer;
 import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
@@ -53,6 +57,15 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(MuYunDatabaseAutoConfiguration.class))
             .withUserConfiguration(PostgresDataSourceConfig.class, TxIntegrationConfig.class);
+
+    @Test
+    void mappedRepositoryExecutesSeekLookupAndAggregation() {
+        contextRunner.run(context -> {
+            TxProbeService service = context.getBean(TxProbeService.class);
+            service.prepareSchema();
+            service.verifyRepositoryReadOperations();
+        });
+    }
 
     @Test
     void shouldRollbackCrudAndCustomSqlWhenUsingUnifiedRepository() {
@@ -241,6 +254,28 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
             repository.insert(entity);
 
             throw new RuntimeException("force rollback");
+        }
+
+        void verifyRepositoryReadOperations() {
+            repository.insertBatch(List.of(probeEntity("a"), probeEntity("b")), 2);
+            Criteria criteria = Criteria.of().eq("name", "orm");
+            Sort byId = Sort.asc("id");
+            var page = PageRequest.of(1, 1);
+            assertEquals(List.of(Map.of("id", "a")), repository.queryFields(List.of("id"), criteria, page, byId));
+            var first = repository.seek(criteria, 1, null, byId);
+            assertEquals(1, first.records().size());
+            assertEquals(List.of(Map.of("id", "b")), repository
+                    .seekFields(List.of("id"), criteria, 1, first.nextCursor(), byId).records());
+            assertEquals(java.util.Set.of("a", "b"),
+                    repository.findByKeys("id", List.of("b", "a", "missing"), criteria, 1).keySet());
+            assertEquals(Map.of("a", Map.of("id", "a")),
+                    repository.findFieldsByKeys("id", List.of("a"), List.of("id"), criteria, 1));
+            assertEquals(2, repository.groupByKeys("name", List.of("orm"), criteria, 1).get("orm").size());
+            assertEquals(2, repository.groupFieldsByKeys("name", List.of("orm"),
+                    List.of("id"), criteria, 1).get("orm").size());
+            var aggregate = AggregateQuery.builder().groupBy("name").count("total").build();
+            assertEquals(2L, repository.aggregateResult(criteria, aggregate).rows().getFirst().value("total"));
+            assertEquals(1L, repository.pageAggregate(criteria, aggregate, page).getTotal());
         }
 
         void failStandaloneSqlBatch() {
