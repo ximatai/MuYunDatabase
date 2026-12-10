@@ -11,24 +11,32 @@ import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.database.core.orm.MuYunEntitySchemaCustomizer;
 import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
+import net.ximatai.muyun.database.jdbi.JdbiTransactionRunner;
 import net.ximatai.muyun.database.spring.boot.txprobe.TxProbeBeanEntity;
 import net.ximatai.muyun.database.spring.boot.txprobe.TxProbeBeanRepository;
 import net.ximatai.muyun.database.spring.boot.txprobe.TxProbeOrmEntity;
 import net.ximatai.muyun.database.spring.boot.txprobe.TxProbeRepository;
 import net.ximatai.muyun.database.spring.boot.sql.annotation.EnableMuYunRepositories;
+import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -37,9 +45,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -92,6 +103,64 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
             assertThrows(RuntimeException.class, service::insertBatchesThenFail);
             assertEquals(0, service.countSqlRows());
             assertEquals(0, service.countOrmRows());
+        });
+    }
+
+    @Test
+    void laterSqlBatchChunkRollsBackWithAnUnrelatedSpringTransaction() {
+        contextRunner.run(context -> {
+            TxProbeService service = context.getBean(TxProbeService.class);
+            DataSource repositoryDataSource = context.getBean(DataSource.class);
+            Jdbi jdbi = context.getBean(Jdbi.class);
+            JdbiTransactionRunner<?> runner = context.getBean(JdbiTransactionRunner.class);
+            service.prepareSchema();
+            jdbi.useHandle(handle -> handle.execute("create database tx_probe_other"));
+            HikariConfig config = postgresConfig();
+            config.setJdbcUrl(POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/tx_probe_other"));
+
+            try (var otherDataSource = new HikariDataSource(config)) {
+                var otherJdbc = new JdbcTemplate(otherDataSource);
+                otherJdbc.execute("create table tx_probe_other (id integer primary key)");
+                var otherTransaction = new TransactionTemplate(new DataSourceTransactionManager(otherDataSource));
+                otherTransaction.executeWithoutResult(status -> {
+                    otherJdbc.update("insert into tx_probe_other values (1)");
+                    assertEquals(0, service.countSqlRows());
+                    // Spring synchronizes the repository connection after the read.
+                    assertTrue(TransactionSynchronizationManager.hasResource(repositoryDataSource));
+                    boolean autoCommit = assertDoesNotThrow(
+                            () -> jdbi.withHandle(handle -> handle.getConnection().getAutoCommit()));
+                    assertTrue(autoCommit);
+
+                    var duplicate = assertThrows(UnableToExecuteStatementException.class, service::failStandaloneSqlBatch);
+                    assertEquals("23505", assertInstanceOf(SQLException.class, duplicate.getCause()).getSQLState());
+                    assertEquals(0, service.countSqlRows());
+
+                    AtomicInteger attempts = new AtomicInteger();
+                    insertWithRetryableFailure(runner, attempts);
+                    assertEquals(2, attempts.get());
+                    status.setRollbackOnly();
+                });
+                assertEquals(0, otherJdbc.queryForObject("select count(*) from tx_probe_other", Integer.class));
+            }
+            // The repository transaction committed independently of the other database's rollback.
+            assertEquals(1, service.countSqlRows());
+        });
+    }
+
+    @Test
+    void retryingRunnerJoinsSpringTransactionWithoutReplaying() {
+        contextRunner.run(context -> {
+            TxProbeService service = context.getBean(TxProbeService.class);
+            JdbiTransactionRunner<?> runner = context.getBean(JdbiTransactionRunner.class);
+            TransactionTemplate transaction = context.getBean(TransactionTemplate.class);
+            service.prepareSchema();
+
+            AtomicInteger attempts = new AtomicInteger();
+            var failure = assertThrows(UnableToExecuteStatementException.class, () ->
+                    transaction.executeWithoutResult(status -> insertWithRetryableFailure(runner, attempts)));
+            assertEquals("40001", assertInstanceOf(SQLException.class, failure.getCause()).getSQLState());
+            assertEquals(1, attempts.get());
+            assertEquals(0, service.countSqlRows());
         });
     }
 
@@ -153,6 +222,16 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
         });
     }
 
+    private static void insertWithRetryableFailure(JdbiTransactionRunner<?> runner, AtomicInteger attempts) {
+        runner.inRetryingTransaction(tx -> {
+            tx.getHandle().execute("insert into tx_probe_sql values ('retry', 'batch')");
+            if (attempts.incrementAndGet() == 1) {
+                tx.getHandle().execute("do $$ begin raise exception sqlstate '40001'; end $$");
+            }
+            return null;
+        });
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             if (!latch.await(5, TimeUnit.SECONDS)) {
@@ -181,16 +260,20 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
         }
     }
 
+    private static HikariConfig postgresConfig() {
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(POSTGRES.getJdbcUrl());
+        config.setUsername(POSTGRES.getUsername());
+        config.setPassword(POSTGRES.getPassword());
+        config.setDriverClassName(POSTGRES.getDriverClassName());
+        return config;
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class PostgresDataSourceConfig {
         @Bean(destroyMethod = "close")
         DataSource dataSource() {
-            HikariConfig config = new HikariConfig();
-            config.setJdbcUrl(POSTGRES.getJdbcUrl());
-            config.setUsername(POSTGRES.getUsername());
-            config.setPassword(POSTGRES.getPassword());
-            config.setDriverClassName(POSTGRES.getDriverClassName());
-            return new HikariDataSource(config);
+            return new HikariDataSource(postgresConfig());
         }
     }
 

@@ -22,14 +22,17 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
+import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.ClassUtils;
 
 import javax.sql.DataSource;
+import java.sql.SQLException;
 import java.util.List;
 
 @AutoConfiguration
@@ -47,9 +50,7 @@ public class MuYunDatabaseAutoConfiguration {
                 : dataSource;
         Jdbi jdbi = Jdbi.create(effectiveDataSource);
         if (effectiveDataSource instanceof TransactionAwareDataSourceProxy proxy) {
-            JdbiWrites.detectExternalTransaction(jdbi, () ->
-                    TransactionSynchronizationManager.isActualTransactionActive()
-                            && TransactionSynchronizationManager.hasResource(proxy.getTargetDataSource()));
+            JdbiWrites.detectExternalTransaction(jdbi, () -> isJdbcTransactionActive(proxy.getTargetDataSource()));
         }
 
         if (properties.isInstallCommonPlugins()) {
@@ -61,6 +62,21 @@ public class MuYunDatabaseAutoConfiguration {
 
         configurers.orderedStream().forEach(configurer -> configurer.configure(jdbi));
         return jdbi;
+    }
+
+    private static boolean isJdbcTransactionActive(DataSource dataSource) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()
+                || !(TransactionSynchronizationManager.getResource(dataSource) instanceof ConnectionHolder holder)
+                || holder.getConnectionHandle() == null) {
+            return false;
+        }
+
+        // Synchronization can bind this connection even when another data source owns the transaction.
+        try {
+            return !holder.getConnection().getAutoCommit();
+        } catch (SQLException e) {
+            throw new TransactionSystemException("Could not determine JDBC transaction status", e);
+        }
     }
 
     @Bean
