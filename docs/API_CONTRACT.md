@@ -39,6 +39,8 @@ int upsert(T entity);
 
 说明：`list(Criteria, Sort...)` 表示不分页列表查询；`list(Criteria, PageRequest, Sort...)` 是分页兼容别名，语义等价于 `query(Criteria, PageRequest, Sort...)`。
 
+批量插入、按主键更新和 upsert 的分块、主键及影响行数约定见[批量写入与事务重试](BATCH_WRITES.md)。静态 Repository 的查询投影、游标、按键读取和聚合签名与实体管理器对应，实体类型由 Repository 的泛型确定。[单表读取指南](SINGLE_TABLE_READS.md)
+
 ## 3. 条件写契约（稳定）
 
 1. `updateByIdAndCondition(T entity, Map<String, Object> conditions)` 以实体主键和附加条件共同定位记录。
@@ -55,7 +57,7 @@ int upsert(T entity);
 ## 4. 启动期校验（Fail Fast）
 
 1. DAO 接口必须标注 `@MuYunRepository`。
-2. 非 `EntityDao` 方法必须标注 Jdbi SQL Object 注解（`@SqlQuery/@SqlUpdate`）。
+2. 非 `EntityDao` 方法必须标注 Jdbi SQL Object 注解（`@SqlQuery/@SqlUpdate/@SqlBatch`）。
 3. 若声明了 `EntityDao` 保留方法名但签名不匹配（参数/返回不一致），启动直接失败。
 4. 不允许通过方法重载/重定义覆盖 `EntityDao` 的既有语义。
 

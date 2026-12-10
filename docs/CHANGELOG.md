@@ -4,6 +4,8 @@
 
 ## 待发布
 
+- Spring Boot 与 Quarkus 共用 Repository 分派，支持混合 Repository 的 `@SqlBatch`。实体与运行时表支持分块写入及逐行结果，已加入事务的写入由事务所有者决定是否重试。[批量写入契约](BATCH_WRITES.md)
+
 - 静态实体和运行态表支持按游标续读、字段投影、分块查键与分组。单表聚合支持 HAVING、排序、Top N 和按组分页。使用 Java record pattern 解构 `AggregateQuery` 的代码需要适配新增组件。[读取契约及兼容说明](SINGLE_TABLE_READS.md)
 - 迁移按目标表和依赖发现元数据，共享缓存失效后会丢弃在途旧结果。新增 PostgreSQL 和 MySQL 的 Flyway 历史数据回填、预检及恢复样例。[升级指南](SCHEMA_PLANNING_AND_FLYWAY.md)
 
