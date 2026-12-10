@@ -35,7 +35,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.BaseStream;
 
@@ -98,7 +98,7 @@ public final class RepositoryProxyFactory {
             }
             EntityDaoMethodType type = entityDaoMethodTypes.computeIfAbsent(
                     method,
-                    m -> entityDaoDelegate == null ? EntityDaoMethodType.NONE : entityDaoDelegate.resolve(m)
+                    m -> entityDaoDelegate == null ? EntityDaoMethodType.NONE : EntityDaoMethodType.resolve(m)
             );
             if (type != EntityDaoMethodType.NONE) {
                 return entityDaoDelegate.invoke(type, safeArgs);
@@ -110,11 +110,8 @@ public final class RepositoryProxyFactory {
         }
 
         private void validateMethod(Method method) {
-            EntityDaoMethodType type = entityDaoDelegate == null ? EntityDaoMethodType.NONE : entityDaoDelegate.resolve(method);
+            EntityDaoMethodType type = entityDaoDelegate == null ? EntityDaoMethodType.NONE : EntityDaoMethodType.resolve(method);
             entityDaoMethodTypes.put(method, type);
-            if (entityDaoDelegate != null) {
-                entityDaoDelegate.validate(method, type);
-            }
 
             if (type != EntityDaoMethodType.NONE) {
                 if (hasJdbiSqlAnnotation(method)) {
@@ -229,210 +226,70 @@ public final class RepositoryProxyFactory {
     }
 
     private enum EntityDaoMethodType {
-        NONE,
-        ENSURE_TABLE,
-        INSERT,
-        UPDATE_BY_ID,
-        UPDATE_BY_ID_AND_CONDITION,
-        DELETE_BY_ID,
-        DELETE_BY_ID_AND_CONDITION,
-        EXISTS_BY_ID,
-        FIND_BY_ID,
-        QUERY,
-        LIST,
-        PAGE_QUERY,
-        PAGE,
-        COUNT,
-        UPSERT,
-        INSERT_BATCH,
-        UPDATE_BY_ID_BATCH,
-        UPSERT_BATCH,
-        QUERY_FIELDS,
-        SEEK,
-        SEEK_FIELDS,
-        FIND_BY_KEYS,
-        FIND_FIELDS_BY_KEYS,
-        GROUP_BY_KEYS,
-        GROUP_FIELDS_BY_KEYS,
-        AGGREGATE_RESULT,
-        PAGE_AGGREGATE
+        NONE(null),
+        ENSURE_TABLE("ensureTable", legacy(boolean.class)),
+        INSERT("insert", legacy(Object.class, Object.class)),
+        UPDATE_BY_ID("updateById", legacy(int.class, Object.class)),
+        UPDATE_BY_ID_AND_CONDITION("updateByIdAndCondition", legacy(int.class, Object.class, Map.class)),
+        DELETE_BY_ID("deleteById", legacy(int.class, Object.class)),
+        DELETE_BY_ID_AND_CONDITION("deleteByIdAndCondition", legacy(int.class, Object.class, Map.class)),
+        EXISTS_BY_ID("existsById", legacy(boolean.class, Object.class)),
+        FIND_BY_ID("findById", legacy(Object.class, Object.class)),
+        QUERY("query", legacy(List.class, Criteria.class, PageRequest.class, Sort[].class)),
+        LIST("list", legacy(List.class, Criteria.class, Sort[].class), legacy(List.class, Criteria.class, PageRequest.class, Sort[].class)),
+        PAGE_QUERY("pageQuery", legacy(PageResult.class, Criteria.class, PageRequest.class, Sort[].class)),
+        PAGE("page", legacy(PageResult.class, Criteria.class, PageRequest.class, Sort[].class)),
+        COUNT("count", legacy(long.class, Criteria.class)),
+        UPSERT("upsert", legacy(int.class, Object.class)),
+        INSERT_BATCH("insertBatch", exact(BatchWriteResult.class, List.class, int.class)),
+        UPDATE_BY_ID_BATCH("updateByIdBatch", exact(BatchWriteResult.class, List.class, int.class)),
+        UPSERT_BATCH("upsertBatch", exact(BatchWriteResult.class, List.class, int.class)),
+        QUERY_FIELDS("queryFields", exact(List.class, List.class, Criteria.class, PageRequest.class, Sort[].class)),
+        SEEK("seek", exact(CursorPage.class, Criteria.class, int.class, SeekCursor.class, Sort[].class)),
+        SEEK_FIELDS("seekFields", exact(CursorPage.class, List.class, Criteria.class, int.class, SeekCursor.class, Sort[].class)),
+        FIND_BY_KEYS("findByKeys", exact(Map.class, String.class, Collection.class, Criteria.class, int.class)),
+        FIND_FIELDS_BY_KEYS("findFieldsByKeys", exact(Map.class, String.class, Collection.class, List.class, Criteria.class, int.class)),
+        GROUP_BY_KEYS("groupByKeys", exact(Map.class, String.class, Collection.class, Criteria.class, int.class)),
+        GROUP_FIELDS_BY_KEYS("groupFieldsByKeys", exact(Map.class, String.class, Collection.class, List.class, Criteria.class, int.class)),
+        AGGREGATE_RESULT("aggregateResult", exact(AggregateResult.class, Criteria.class, AggregateQuery.class)),
+        PAGE_AGGREGATE("pageAggregate", exact(PageResult.class, Criteria.class, AggregateQuery.class, PageRequest.class));
+
+        private static final Map<String, EntityDaoMethodType> BY_NAME = Arrays.stream(values())
+                .filter(type -> type != NONE)
+                .collect(Collectors.toUnmodifiableMap(type -> type.methodName, type -> type));
+
+        private final String methodName;
+        private final DaoSignature[] signatures;
+
+        EntityDaoMethodType(String methodName, DaoSignature... signatures) {
+            this.methodName = methodName;
+            this.signatures = signatures;
+        }
+
+        static EntityDaoMethodType resolve(Method method) {
+            var type = BY_NAME.get(method.getName());
+            if (type == null) {
+                return NONE;
+            }
+            for (DaoSignature signature : type.signatures) {
+                if (signature.matches(method)) {
+                    return type;
+                }
+            }
+            String expected = Arrays.stream(type.signatures)
+                    .map(signature -> signature.description(type.methodName))
+                    .collect(Collectors.joining(" or "));
+            throw new IllegalStateException("Invalid EntityDao reserved method signature for '" + method.getName()
+                    + "': " + method + ". Expected signature: " + expected);
+        }
     }
 
     @SuppressWarnings("unchecked")
     private final class EntityDaoDelegate {
-        private static final Set<String> RESERVED_METHOD_NAMES = Set.of(
-                "ensureTable",
-                "insert",
-                "updateById",
-                "updateByIdAndCondition",
-                "deleteById",
-                "deleteByIdAndCondition",
-                "existsById",
-                "findById",
-                "query",
-                "list",
-                "pageQuery",
-                "page",
-                "count",
-                "upsert"
-        );
-
-        private static final Map<String, DaoSignature> ADDITIONAL_SIGNATURES = Map.ofEntries(
-                Map.entry("insertBatch", new DaoSignature(EntityDaoMethodType.INSERT_BATCH, BatchWriteResult.class, List.class, int.class)),
-                Map.entry("updateByIdBatch", new DaoSignature(EntityDaoMethodType.UPDATE_BY_ID_BATCH, BatchWriteResult.class, List.class, int.class)),
-                Map.entry("upsertBatch", new DaoSignature(EntityDaoMethodType.UPSERT_BATCH, BatchWriteResult.class, List.class, int.class)),
-                Map.entry("queryFields", new DaoSignature(EntityDaoMethodType.QUERY_FIELDS, List.class, List.class, Criteria.class, PageRequest.class, Sort[].class)),
-                Map.entry("seek", new DaoSignature(EntityDaoMethodType.SEEK, CursorPage.class, Criteria.class, int.class, SeekCursor.class, Sort[].class)),
-                Map.entry("seekFields", new DaoSignature(EntityDaoMethodType.SEEK_FIELDS, CursorPage.class, List.class, Criteria.class, int.class, SeekCursor.class, Sort[].class)),
-                Map.entry("findByKeys", new DaoSignature(EntityDaoMethodType.FIND_BY_KEYS, Map.class, String.class, Collection.class, Criteria.class, int.class)),
-                Map.entry("findFieldsByKeys", new DaoSignature(EntityDaoMethodType.FIND_FIELDS_BY_KEYS, Map.class, String.class, Collection.class, List.class, Criteria.class, int.class)),
-                Map.entry("groupByKeys", new DaoSignature(EntityDaoMethodType.GROUP_BY_KEYS, Map.class, String.class, Collection.class, Criteria.class, int.class)),
-                Map.entry("groupFieldsByKeys", new DaoSignature(EntityDaoMethodType.GROUP_FIELDS_BY_KEYS, Map.class, String.class, Collection.class, List.class, Criteria.class, int.class)),
-                Map.entry("aggregateResult", new DaoSignature(EntityDaoMethodType.AGGREGATE_RESULT, AggregateResult.class, Criteria.class, AggregateQuery.class)),
-                Map.entry("pageAggregate", new DaoSignature(EntityDaoMethodType.PAGE_AGGREGATE, PageResult.class, Criteria.class, AggregateQuery.class, PageRequest.class))
-        );
-
         private final Class<?> entityType;
 
         private EntityDaoDelegate(Class<?> entityType) {
             this.entityType = entityType;
-        }
-
-        private EntityDaoMethodType resolve(Method method) {
-            String name = method.getName();
-            Class<?>[] paramTypes = method.getParameterTypes();
-            Class<?> returnType = method.getReturnType();
-
-            DaoSignature additional = ADDITIONAL_SIGNATURES.get(name);
-            if (additional != null) {
-                return additional.matches(method) ? additional.type() : EntityDaoMethodType.NONE;
-            }
-
-            if ("ensureTable".equals(name) && paramTypes.length == 0 && isBooleanReturn(returnType)) {
-                return EntityDaoMethodType.ENSURE_TABLE;
-            }
-            if ("insert".equals(name)
-                    && paramTypes.length == 1
-                    && returnType != void.class
-                    && returnType != Void.class) {
-                return EntityDaoMethodType.INSERT;
-            }
-            if ("updateById".equals(name) && paramTypes.length == 1 && isIntReturn(returnType)) {
-                return EntityDaoMethodType.UPDATE_BY_ID;
-            }
-            if ("updateByIdAndCondition".equals(name)
-                    && paramTypes.length == 2
-                    && Map.class.isAssignableFrom(paramTypes[1])
-                    && isIntReturn(returnType)) {
-                return EntityDaoMethodType.UPDATE_BY_ID_AND_CONDITION;
-            }
-            if ("deleteById".equals(name) && paramTypes.length == 1 && isIntReturn(returnType)) {
-                return EntityDaoMethodType.DELETE_BY_ID;
-            }
-            if ("deleteByIdAndCondition".equals(name)
-                    && paramTypes.length == 2
-                    && Map.class.isAssignableFrom(paramTypes[1])
-                    && isIntReturn(returnType)) {
-                return EntityDaoMethodType.DELETE_BY_ID_AND_CONDITION;
-            }
-            if ("existsById".equals(name) && paramTypes.length == 1 && isBooleanReturn(returnType)) {
-                return EntityDaoMethodType.EXISTS_BY_ID;
-            }
-            if ("findById".equals(name)
-                    && paramTypes.length == 1
-                    && returnType != void.class
-                    && returnType != Void.class) {
-                return EntityDaoMethodType.FIND_BY_ID;
-            }
-            if ("query".equals(name)
-                    && (paramTypes.length == 2 || (paramTypes.length == 3 && paramTypes[2] == Sort[].class))
-                    && paramTypes[0] == Criteria.class
-                    && paramTypes[1] == PageRequest.class
-                    && java.util.List.class.isAssignableFrom(returnType)) {
-                return EntityDaoMethodType.QUERY;
-            }
-            if ("list".equals(name)
-                    && (paramTypes.length == 1
-                    || (paramTypes.length == 2 && (paramTypes[1] == PageRequest.class || paramTypes[1] == Sort[].class))
-                    || (paramTypes.length == 3 && paramTypes[1] == PageRequest.class && paramTypes[2] == Sort[].class))
-                    && paramTypes[0] == Criteria.class
-                    && java.util.List.class.isAssignableFrom(returnType)) {
-                return EntityDaoMethodType.LIST;
-            }
-            if ("pageQuery".equals(name)
-                    && (paramTypes.length == 2 || (paramTypes.length == 3 && paramTypes[2] == Sort[].class))
-                    && paramTypes[0] == Criteria.class
-                    && paramTypes[1] == PageRequest.class
-                    && PageResult.class.isAssignableFrom(returnType)) {
-                return EntityDaoMethodType.PAGE_QUERY;
-            }
-            if ("page".equals(name)
-                    && (paramTypes.length == 2 || (paramTypes.length == 3 && paramTypes[2] == Sort[].class))
-                    && paramTypes[0] == Criteria.class
-                    && paramTypes[1] == PageRequest.class
-                    && PageResult.class.isAssignableFrom(returnType)) {
-                return EntityDaoMethodType.PAGE;
-            }
-            if ("upsert".equals(name) && paramTypes.length == 1 && isIntReturn(returnType)) {
-                return EntityDaoMethodType.UPSERT;
-            }
-            if ("count".equals(name)
-                    && paramTypes.length == 1
-                    && paramTypes[0] == Criteria.class
-                    && isLongReturn(returnType)) {
-                return EntityDaoMethodType.COUNT;
-            }
-            return EntityDaoMethodType.NONE;
-        }
-
-        private void validate(Method method, EntityDaoMethodType resolvedType) {
-            if (!RESERVED_METHOD_NAMES.contains(method.getName()) && !ADDITIONAL_SIGNATURES.containsKey(method.getName())) {
-                return;
-            }
-            if (resolvedType != EntityDaoMethodType.NONE) {
-                return;
-            }
-            throw new IllegalStateException(
-                    "Invalid EntityDao reserved method signature for '" + method.getName()
-                            + "': " + method
-                            + ". Expected signature: " + expectedSignature(method.getName())
-            );
-        }
-
-        private boolean isIntReturn(Class<?> returnType) {
-            return returnType == int.class || returnType == Integer.class;
-        }
-
-        private boolean isLongReturn(Class<?> returnType) {
-            return returnType == long.class || returnType == Long.class;
-        }
-
-        private boolean isBooleanReturn(Class<?> returnType) {
-            return returnType == boolean.class || returnType == Boolean.class;
-        }
-
-        private String expectedSignature(String name) {
-            DaoSignature additional = ADDITIONAL_SIGNATURES.get(name);
-            if (additional != null) {
-                return additional.description(name);
-            }
-            return switch (name) {
-                case "ensureTable" -> "boolean ensureTable()";
-                case "insert" -> "ID insert(T entity)";
-                case "updateById" -> "int updateById(T entity)";
-                case "updateByIdAndCondition" -> "int updateByIdAndCondition(T entity, Map<String, Object> conditions)";
-                case "deleteById" -> "int deleteById(ID id)";
-                case "deleteByIdAndCondition" -> "int deleteByIdAndCondition(ID id, Map<String, Object> conditions)";
-                case "existsById" -> "boolean existsById(ID id)";
-                case "findById" -> "T findById(ID id)";
-                case "query" -> "List<T> query(Criteria criteria, PageRequest pageRequest, Sort... sorts)";
-                case "list" -> "List<T> list(Criteria criteria, Sort... sorts)";
-                case "pageQuery" -> "PageResult<T> pageQuery(Criteria criteria, PageRequest pageRequest, Sort... sorts)";
-                case "page" -> "PageResult<T> page(Criteria criteria, PageRequest pageRequest, Sort... sorts)";
-                case "count" -> "long count(Criteria criteria)";
-                case "upsert" -> "int upsert(T entity)";
-                default -> "see EntityDao<T, ID>";
-            };
         }
 
         private Class<?> entityType() {
@@ -478,14 +335,43 @@ public final class RepositoryProxyFactory {
         }
     }
 
-    private record DaoSignature(EntityDaoMethodType type, Class<?> returns, Class<?>... parameters) {
+    private static DaoSignature exact(Class<?> returns, Class<?>... parameters) {
+        return new DaoSignature(false, returns, parameters);
+    }
+
+    private static DaoSignature legacy(Class<?> returns, Class<?>... parameters) {
+        return new DaoSignature(true, returns, parameters);
+    }
+
+    private record DaoSignature(boolean legacy, Class<?> returns, Class<?>... parameters) {
         boolean matches(Method method) {
-            return returns == method.getReturnType() && Arrays.equals(parameters, method.getParameterTypes());
+            Class<?>[] actual = method.getParameterTypes();
+            if (!legacy) {
+                return returns == method.getReturnType() && Arrays.equals(parameters, actual);
+            }
+            // Original CRUD APIs accept specialized entity/ID arguments, covariant results,
+            // boxed counts and overloads that omit the trailing sort varargs.
+            boolean omittedSort = parameters.length == actual.length + 1 && parameters[actual.length] == Sort[].class;
+            if (actual.length != parameters.length && !omittedSort) {
+                return false;
+            }
+            for (int i = 0; i < actual.length; i++) {
+                if (parameters[i] != Object.class && parameters[i] != actual[i]
+                        && !(parameters[i] == Map.class && Map.class.isAssignableFrom(actual[i]))) {
+                    return false;
+                }
+            }
+            Class<?> result = method.getReturnType();
+            if (returns == Object.class) {
+                return result != void.class && result != Void.class;
+            }
+            return returns.isAssignableFrom(result) || returns == int.class && result == Integer.class
+                    || returns == long.class && result == Long.class || returns == boolean.class && result == Boolean.class;
         }
 
         String description(String name) {
             return returns.getSimpleName() + " " + name + "(" + Arrays.stream(parameters)
-                    .map(Class::getSimpleName).collect(java.util.stream.Collectors.joining(", ")) + ")";
+                    .map(Class::getSimpleName).collect(Collectors.joining(", ")) + ")";
         }
     }
 

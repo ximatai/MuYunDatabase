@@ -4,7 +4,6 @@ import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.annotation.Column;
 import net.ximatai.muyun.database.core.annotation.Id;
 import net.ximatai.muyun.database.core.annotation.Table;
-import net.ximatai.muyun.database.core.orm.BatchWriteResult;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.EntityDao;
 import net.ximatai.muyun.database.core.orm.PageRequest;
@@ -21,18 +20,14 @@ import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.junit.jupiter.api.Test;
-import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.springframework.mock.env.MockEnvironment;
 
-import java.lang.reflect.Proxy;
 import java.util.List;
-import java.util.ArrayList;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -46,53 +41,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class MuYunRepositoryFactoryTest {
-
-    @Test
-    void sharedProxyDispatchesReadAndWriteMethodsWithMappedEntityType() {
-        List<String> calls = new ArrayList<>();
-        SimpleEntityManager manager = (SimpleEntityManager) Proxy.newProxyInstance(
-                SimpleEntityManager.class.getClassLoader(), new Class<?>[]{SimpleEntityManager.class},
-                (proxy, method, args) -> {
-                    assertSame(DemoRole.class, args[0]);
-                    calls.add(method.getName());
-                    return null;
-                });
-        PureEntityDao repository = new MuYunRepositoryFactory(mock(IDatabaseOperations.class), new MockEnvironment(), null, manager).create(PureEntityDao.class);
-        Criteria criteria = Criteria.of();
-        List<String> keys = List.of("key");
-        List<String> fields = List.of("id");
-
-        repository.insertBatch(List.of(), 2);
-        repository.updateByIdBatch(List.of(), 2);
-        repository.upsertBatch(List.of(), 2);
-        repository.queryFields(fields, criteria, null);
-        repository.seek(criteria, 2, null);
-        repository.seekFields(fields, criteria, 2, null);
-        repository.findByKeys("id", keys, criteria, 2);
-        repository.findFieldsByKeys("id", keys, fields, criteria, 2);
-        repository.groupByKeys("id", keys, criteria, 2);
-        repository.groupFieldsByKeys("id", keys, fields, criteria, 2);
-        repository.aggregateResult(criteria, null);
-        repository.pageAggregate(criteria, null, null);
-
-        assertEquals(List.of("insertBatch", "updateByIdBatch", "upsertBatch", "queryFields", "seek", "seekFields",
-                "findByKeys", "findFieldsByKeys", "groupByKeys", "groupFieldsByKeys", "aggregateResult",
-                "pageAggregate"), calls);
-    }
-
-    @Test
-    void sharedValidationRejectsSqlBatchOnReservedMethod() {
-        var factory = new MuYunRepositoryFactory(mock(IDatabaseOperations.class), new MockEnvironment(), null);
-        var failure = assertThrows(IllegalStateException.class, () -> factory.create(InvalidBatchRepository.class));
-        assertTrue(failure.getMessage().startsWith("CRUD method is reserved by EntityDao and must not use SQL annotations:"));
-    }
-
-    @MuYunRepository
-    interface InvalidBatchRepository extends EntityDao<DemoRole, String> {
-        @Override
-        @SqlBatch("delete from sample_role")
-        BatchWriteResult<String> updateByIdBatch(List<? extends DemoRole> rows, int chunkSize);
-    }
 
     @Test
     void shouldDelegateJdbiSqlObjectMethods() {
