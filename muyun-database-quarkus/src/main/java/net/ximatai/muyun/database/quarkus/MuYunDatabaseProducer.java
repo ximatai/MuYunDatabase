@@ -1,7 +1,6 @@
 package net.ximatai.muyun.database.quarkus;
 
 import io.agroal.api.AgroalDataSource;
-import io.agroal.api.transaction.TransactionIntegration;
 import io.quarkus.arc.DefaultBean;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Any;
@@ -21,6 +20,8 @@ import org.eclipse.microprofile.config.Config;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.postgres.PostgresPlugin;
 
+import java.sql.SQLException;
+
 @ApplicationScoped
 public class MuYunDatabaseProducer {
 
@@ -39,9 +40,17 @@ public class MuYunDatabaseProducer {
               TransactionSynchronizationRegistry transactionRegistry,
               @Any Instance<MuYunJdbiConfigurer> configurers) {
         Jdbi jdbi = Jdbi.create(dataSource);
-        JdbiWrites.detectExternalTransaction(jdbi, () -> transactionRegistry.getTransactionKey() != null
-                && dataSource.getConfiguration().connectionPoolConfiguration().transactionIntegration()
-                        != TransactionIntegration.none());
+        var transactionIntegration = dataSource.getConfiguration().connectionPoolConfiguration().transactionIntegration();
+        JdbiWrites.detectExternalTransaction(jdbi, () -> {
+            if (transactionRegistry.getTransactionKey() == null) {
+                return false;
+            }
+            try {
+                return transactionIntegration.getTransactionAware() != null;
+            } catch (SQLException ex) {
+                throw new IllegalStateException("Cannot determine the Agroal transaction for this data source", ex);
+            }
+        });
         if (config.isInstallCommonPlugins()) {
             JdbiRecommendedPlugins.installCommon(jdbi);
         }

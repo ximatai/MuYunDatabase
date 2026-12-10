@@ -95,7 +95,9 @@ class HandleDatabaseOperations<K> extends AbstractJdbiDatabaseOperations<K> {
                 return new PreparedBatchResult<>(batch.execute(), List.of());
             }
             var execution = batch.executePreparedBatch(generatedKeyColumn);
-            List<ID> keys = execution.mapTo(keyType).list();
+            List<ID> keys = keyType == Object.class
+                    ? execution.map((rs, context) -> keyType.cast(rs.getObject(1))).list()
+                    : execution.mapTo(keyType).list();
             return new PreparedBatchResult<>(execution.modifiedRowCounts(), keys);
         }
     }
