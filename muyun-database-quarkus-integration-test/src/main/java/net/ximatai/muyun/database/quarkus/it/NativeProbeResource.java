@@ -52,7 +52,7 @@ public class NativeProbeResource {
         repository.deleteById(id + "-sql");
         try {
             service.insertAndRollback(id);
-        } catch (IllegalStateException expected) {
+        } catch (NativeProbeService.ExpectedRollback expected) {
             // expected rollback probe
         }
         return repository.findById(id) == null && repository.findById(id + "-mapped") == null
