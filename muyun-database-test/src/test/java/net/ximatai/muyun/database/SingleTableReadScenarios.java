@@ -22,7 +22,6 @@ import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
 import org.jdbi.v3.core.Jdbi;
 
 import java.io.IOException;
-import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -204,8 +203,6 @@ final class SingleTableReadScenarios {
         SeekCursor after = null;
         var filter = visible();
         int exported = 0;
-        long startingHeap = usedHeap();
-        long peakObservedHeap = startingHeap;
         try (var writer = Files.newBufferedWriter(output)) {
             CursorPage<Map<String, Object>> page;
             do {
@@ -218,7 +215,6 @@ final class SingleTableReadScenarios {
                     exported++;
                 }
                 after = page.nextCursor();
-                peakObservedHeap = Math.max(peakObservedHeap, usedHeap());
             } while (page.hasMore());
         }
         assertEquals(total, exported);
@@ -227,14 +223,6 @@ final class SingleTableReadScenarios {
         assertEquals(129, reads.largestResult);
         assertEquals(List.of("i_rank", "sale_id", "v_code"), reads.lastColumns.stream().sorted().toList());
         assertTrue(reads.statements.stream().noneMatch(sql -> sql.contains("large_payload") || sql.contains("OFFSET")));
-        System.out.printf("read-export: rows=%d SQL=%d SQL columns=%s batch=%d max JDBC rows=%d "
-                        + "omitted payload=%d bytes/row CSV=%d bytes heap start=%d bytes peak sampled=%d bytes%n",
-                exported, reads.statements.size(), reads.lastColumns, batchSize, reads.largestResult,
-                payloadSize, Files.size(output), startingHeap, peakObservedHeap);
-    }
-
-    private static long usedHeap() {
-        return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
     }
 
     private static Criteria visible() {

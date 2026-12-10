@@ -6,9 +6,7 @@
 
 真实 PostgreSQL 与 MySQL 用数据库目录定向读取表信息。Quarkus smoke 使用的 H2 PostgreSQL 兼容模式通过 JDBC 定向读取表和注释。MySQL 的 schema 和表名查找沿用服务器的大小写规则。
 
-`getDBInfo()` 仍提供共享的全库快照，`withFreshDBInfo(callback)` 仍提供全库的独立发现。`withFreshTableInfo(table, callback)` 为结构规划提供按表发现，第三方 `IDatabaseOperations` 可继续通过 `withFreshDBInfo` 提供发现能力。回调收到解析后的 schema 与此次发现的元数据。请在回调内读取会延迟加载的表元数据。
-
-共享快照完整加载后发布。`resetInfo()` 会切换快照代次，正在读取的旧代次无法在失效后重新发布，同时开始的冷读允许独立完成。显式 DDL 或外部迁移完成后，已运行进程可以在其事务提交后调用 `resetDBInfo()` 刷新共享元数据。结构规划始终独立发现，因此可直接重试规划并查看数据库当前状态。
+`withFreshTableInfo(table, callback)` 向规划器提供目标表及依赖表的元数据。第三方实现可继续使用全库发现 `withFreshDBInfo`。请在回调内完成延迟读取。普通连接可复用共享快照，事务内读取遵循[事务结构发现契约](TRANSACTIONAL_SCHEMA_DISCOVERY.md)。外部迁移提交后，可调用 `resetDBInfo()` 刷新共享元数据。
 
 ```java
 var preview = manager.ensureTable(model, MigrationOptions.dryRun());

@@ -53,7 +53,7 @@ List<String> columnNames = loader.withFreshDBInfo(handle, info ->
 
 第三方 `IMetaDataLoader` 的默认 `withFreshDBInfo` 保留旧行为。需要保证发现隔离和新鲜度的实现应覆盖该方法。
 
-从 3.27.0 起，Jdbi 的 `getDBInfo()` 在普通连接上复用共享缓存，在受识别的 Jdbi、Spring 或 Quarkus 事务中从当前连接读取私有快照。同一 Jdbi Handle 可复用该快照，`resetDBInfo()` 会使快照失效。事务内读取共享表引用的延迟列或主键时，读取结果也与共享缓存隔离。同一框架事务中通过不同 Handle 发起的读取各自发现元数据。结构迁移继续通过独立发现 API 读取当前 Handle 上的结构。应用自行执行 DDL 时，仍应在需要重新发现结构时调用 `resetDBInfo()`。
+本次变更后，Jdbi 的 `getDBInfo()` 在普通连接上复用共享缓存，在受识别的 Jdbi、Spring 或 Quarkus 事务中从当前连接读取私有快照。同一 Jdbi Handle 可复用该快照，`resetDBInfo()` 会使快照失效。事务内读取共享表引用的延迟列或主键时，读取结果也与共享缓存隔离。同一框架事务中通过不同 Handle 发起的读取各自发现元数据。结构迁移继续通过独立发现 API 读取当前 Handle 上的结构。应用自行执行 DDL 时，仍应在需要重新发现结构时调用 `resetDBInfo()`。
 
 本次修复不负责将独立事务中的并发 DDL 串行化。如果两个事务在各自真实视图中都未发现一张表，仍应使用项目现有迁移协调器或调用方的锁策略协调建表。
 
