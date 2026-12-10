@@ -34,6 +34,15 @@ public interface IMetaDataLoader {
         return callback.apply(getDBInfo());
     }
 
+    /**
+     * Selects whether a lazy table property may read and update its cache.
+     * A loader must pass false when the current connection can see uncommitted
+     * metadata and the table belongs to a shared snapshot.
+     */
+    default <R> R withTableMetadataCache(boolean cached, Function<Boolean, R> callback) {
+        return callback.apply(true);
+    }
+
     void resetInfo();
 
     List<DBIndex> getIndexList(String schema, String table);
