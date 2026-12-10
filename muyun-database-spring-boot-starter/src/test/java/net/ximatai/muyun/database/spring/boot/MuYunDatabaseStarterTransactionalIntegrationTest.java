@@ -25,6 +25,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -61,6 +62,21 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
 
             assertThrows(RuntimeException.class, service::insertBothThenFail);
 
+            assertEquals(0, service.countSqlRows());
+            assertEquals(0, service.countOrmRows());
+        });
+    }
+
+    @Test
+    void laterSqlBatchChunkRollsBackSpringCrudAndExplicitWrites() {
+        contextRunner.run(context -> {
+            TxProbeService service = context.getBean(TxProbeService.class);
+            service.prepareSchema();
+
+            assertThrows(RuntimeException.class, service::failStandaloneSqlBatch);
+            assertEquals(0, service.countSqlRows());
+
+            assertThrows(RuntimeException.class, service::insertBatchesThenFail);
             assertEquals(0, service.countSqlRows());
             assertEquals(0, service.countOrmRows());
         });
@@ -225,6 +241,26 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
             repository.insert(entity);
 
             throw new RuntimeException("force rollback");
+        }
+
+        void failStandaloneSqlBatch() {
+            repository.insertSqlBatch(List.of("standalone-1", "standalone-2", "standalone-1"), "batch");
+        }
+
+        @Transactional
+        public void insertBatchesThenFail() {
+            repository.insertSql("existing", "single SQL");
+            repository.insert(probeEntity("ordinary"));
+            assertEquals(2, repository.insertBatch(List.of(probeEntity("batch-1"), probeEntity("batch-2")), 1)
+                    .totalAffectedRows().orElseThrow());
+            repository.insertSqlBatch(List.of("sql-1", "sql-2", "existing"), "batch SQL");
+        }
+
+        private TxProbeOrmEntity probeEntity(String id) {
+            TxProbeOrmEntity entity = new TxProbeOrmEntity();
+            entity.id = id;
+            entity.name = "orm";
+            return entity;
         }
 
         int countSqlRows() {

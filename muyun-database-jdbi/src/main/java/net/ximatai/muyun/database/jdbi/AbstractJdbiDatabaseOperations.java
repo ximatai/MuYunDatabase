@@ -177,7 +177,7 @@ abstract class AbstractJdbiDatabaseOperations<K> implements IDatabaseOperations<
 
         return switch (type) {
             case "varchar" -> value.toString();
-            case "int8" -> convertToBigInteger(value);
+            case "int8" -> convertToBigInteger(value).longValueExact();
             case "int4", "int2" -> convertToInteger(value);
             case "bool" -> isTrue(value);
             case "date", "timestamp" -> handleDateTimestamp(value);
@@ -188,6 +188,9 @@ abstract class AbstractJdbiDatabaseOperations<K> implements IDatabaseOperations<
     }
 
     private BigInteger convertToBigInteger(Object value) {
+        if (value instanceof BigInteger integer) {
+            return integer;
+        }
         if (value instanceof String val) {
             return new BigInteger(val);
         } else if (value instanceof Number val) {

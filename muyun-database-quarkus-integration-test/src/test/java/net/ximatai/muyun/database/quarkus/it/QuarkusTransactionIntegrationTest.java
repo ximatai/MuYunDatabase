@@ -1,5 +1,6 @@
 package net.ximatai.muyun.database.quarkus.it;
 
+import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -12,11 +13,14 @@ import net.ximatai.muyun.database.core.builder.ColumnType;
 import net.ximatai.muyun.database.core.orm.EntityDao;
 import net.ximatai.muyun.database.quarkus.MuYunRepository;
 import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.statement.BatchChunkSize;
+import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -25,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Tag("quarkus-it")
 @QuarkusTest
+@QuarkusTestResource(value = PostgresTestResource.class, restrictToAnnotatedClass = true)
 class QuarkusTransactionIntegrationTest {
 
     @Inject
@@ -36,6 +41,18 @@ class QuarkusTransactionIntegrationTest {
 
         assertThrows(RuntimeException.class, service::insertBothThenFail);
 
+        assertEquals(0, service.countSqlRows());
+        assertEquals(0, service.countOrmRows());
+    }
+
+    @Test
+    void laterSqlBatchChunkRollsBackQuarkusCrudAndExplicitWrites() {
+        service.prepareSchema();
+
+        assertThrows(RuntimeException.class, service::failStandaloneSqlBatch);
+        assertEquals(0, service.countSqlRows());
+
+        assertThrows(RuntimeException.class, service::insertBatchesThenFail);
         assertEquals(0, service.countSqlRows());
         assertEquals(0, service.countOrmRows());
     }
@@ -63,6 +80,19 @@ class QuarkusTransactionIntegrationTest {
             throw new RuntimeException("force rollback");
         }
 
+        void failStandaloneSqlBatch() {
+            repository.insertSqlBatch(List.of("standalone-1", "standalone-2", "standalone-1"), "batch");
+        }
+
+        @Transactional
+        public void insertBatchesThenFail() {
+            repository.insertSql("existing", "single SQL");
+            repository.insert(new TxProbeEntity("ordinary", "orm"));
+            assertEquals(2, repository.insertBatch(List.of(new TxProbeEntity("batch-1", "orm"),
+                    new TxProbeEntity("batch-2", "orm")), 1).totalAffectedRows().orElseThrow());
+            repository.insertSqlBatch(List.of("sql-1", "sql-2", "existing"), "batch SQL");
+        }
+
         int countSqlRows() {
             return repository.countSqlRows();
         }
@@ -81,6 +111,10 @@ class QuarkusTransactionIntegrationTest {
     public interface TxProbeRepository extends EntityDao<TxProbeEntity, String> {
         @SqlUpdate("insert into public.tx_probe_sql(id, v_name) values(:id, :name)")
         int insertSql(@Bind("id") String id, @Bind("name") String name);
+
+        @SqlBatch("insert into public.tx_probe_sql(id, v_name) values(:id, :name)")
+        @BatchChunkSize(2)
+        int[] insertSqlBatch(@Bind("id") List<String> ids, @Bind("name") String name);
 
         @SqlQuery("select count(*) from public.tx_probe_sql")
         Integer countSqlRows();

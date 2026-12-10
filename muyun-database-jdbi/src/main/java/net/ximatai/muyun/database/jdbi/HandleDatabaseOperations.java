@@ -1,16 +1,17 @@
 package net.ximatai.muyun.database.jdbi;
 
+import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.IMetaDataLoader;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.PreparedBatch;
 import org.jdbi.v3.core.statement.Query;
+import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.Update;
 
 import java.sql.Array;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -68,18 +69,35 @@ class HandleDatabaseOperations<K> extends AbstractJdbiDatabaseOperations<K> {
 
     @Override
     public List<K> batchInsert(String sql, List<Map<String, Object>> paramsList) {
-        List<K> generatedKeys = new ArrayList<>();
-        PreparedBatch batch = handle.prepareBatch(sql);
+        return executeWriteBatch(sql, paramsList, getPKName(), pkType).generatedKeys();
+    }
 
-        for (Map<String, Object> params : paramsList) {
-            batch.bindMap(params).add();
+    @Override
+    public <R> R inWriteBatch(Function<IDatabaseOperations<K>, R> callback) {
+        if (handle.isInTransaction() || handle.getConfig(JdbiWrites.ExternalTransaction.class).isActive()) {
+            return callback.apply(this);
         }
+        return handle.inTransaction(ignored -> callback.apply(this));
+    }
 
-        batch.executePreparedBatch(getPKName())
-                .mapTo(pkType)
-                .forEach(generatedKeys::add);
-
-        return generatedKeys;
+    @Override
+    public <ID> PreparedBatchResult<ID> executeWriteBatch(String sql, List<Map<String, Object>> params,
+                                                         String generatedKeyColumn, Class<ID> keyType) {
+        try (PreparedBatch batch = handle.prepareBatch(sql)) {
+            if (!params.isEmpty() && params.getFirst().isEmpty()) {
+                // Jdbi needs a binding to register each parameterless DEFAULT VALUES row.
+                batch.getConfig(SqlStatements.class).setUnusedBindingAllowed(true);
+                params.forEach(ignored -> batch.bind("default_row", true).add());
+            } else {
+                params.forEach(batch::add);
+            }
+            if (generatedKeyColumn == null) {
+                return new PreparedBatchResult<>(batch.execute(), List.of());
+            }
+            var execution = batch.executePreparedBatch(generatedKeyColumn);
+            List<ID> keys = execution.mapTo(keyType).list();
+            return new PreparedBatchResult<>(execution.modifiedRowCounts(), keys);
+        }
     }
 
     @Override

@@ -156,6 +156,7 @@ public class MuYunDatabaseQuarkusProcessor {
                         "org.jdbi.v3.sqlobject.statement.internal.SqlScriptsHandler",
                         "org.jdbi.v3.sqlobject.statement.internal.SqlUpdateHandler",
                         "org.jdbi.v3.sqlobject.statement.internal.SqlObjectStatementConfiguration",
+                        "net.ximatai.muyun.database.jdbi.JdbiWrites$ExternalTransaction",
                         "org.jdbi.v3.json.JsonConfig",
                         "org.jdbi.v3.jackson2.Jackson2Config",
                         "org.jdbi.v3.postgres.PostgresTypes",

@@ -7,8 +7,7 @@ public final class BatchWriteException extends RuntimeException {
     private final int toIndex;
 
     BatchWriteException(int fromIndex, int toIndex, RuntimeException cause) {
-        super("Batch write failed for input range [" + fromIndex + ", " + toIndex + "): "
-                + cause.getMessage(), cause);
+        super("Batch write failed for input range [" + fromIndex + ", " + toIndex + ")", cause);
         this.fromIndex = fromIndex;
         this.toIndex = toIndex;
     }

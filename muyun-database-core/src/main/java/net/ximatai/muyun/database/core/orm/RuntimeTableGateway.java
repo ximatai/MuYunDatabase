@@ -94,6 +94,25 @@ public class RuntimeTableGateway {
         return operations.insertItem(schema, tableName, columns, primaryKeyColumnName());
     }
 
+    public BatchWriteResult<Object> insertBatch(List<? extends Map<String, Object>> rows, int chunkSize) {
+        return writeBatch(rows, chunkSize, BatchWriter.Operation.INSERT);
+    }
+
+    public BatchWriteResult<Object> updateByIdBatch(List<? extends Map<String, Object>> rows, int chunkSize) {
+        return writeBatch(rows, chunkSize, BatchWriter.Operation.UPDATE);
+    }
+
+    public BatchWriteResult<Object> upsertBatch(List<? extends Map<String, Object>> rows, int chunkSize) {
+        return writeBatch(rows, chunkSize, BatchWriter.Operation.UPSERT);
+    }
+
+    private BatchWriteResult<Object> writeBatch(List<? extends Map<String, Object>> rows, int chunkSize,
+                                                BatchWriter.Operation operation) {
+        return BatchWriter.write(operations, schema, tableName, primaryKeyColumnName(), Object.class,
+                rows, chunkSize, operation,
+                row -> toColumnMap(Objects.requireNonNull(row, "batch row"), OrmException.Code.INVALID_ENTITY));
+    }
+
     public List<Map<String, Object>> query(Criteria criteria, PageRequest pageRequest, Sort... sorts) {
         return toFieldRows(queryColumns(criteria, pageRequest, sorts));
     }

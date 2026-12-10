@@ -1,11 +1,13 @@
 package net.ximatai.muyun.database.quarkus;
 
-import io.quarkus.arc.DefaultBean;
 import io.agroal.api.AgroalDataSource;
+import io.agroal.api.transaction.TransactionIntegration;
+import io.quarkus.arc.DefaultBean;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
+import jakarta.transaction.TransactionSynchronizationRegistry;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.orm.DatabaseValueConverter;
 import net.ximatai.muyun.database.core.orm.DefaultSimpleEntityManager;
@@ -14,6 +16,7 @@ import net.ximatai.muyun.database.core.orm.MigrationOptions;
 import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
 import net.ximatai.muyun.database.jdbi.JdbiRecommendedPlugins;
+import net.ximatai.muyun.database.jdbi.JdbiWrites;
 import org.eclipse.microprofile.config.Config;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.postgres.PostgresPlugin;
@@ -33,8 +36,12 @@ public class MuYunDatabaseProducer {
     @DefaultBean
     Jdbi jdbi(AgroalDataSource dataSource,
               MuYunDatabaseConfig config,
+              TransactionSynchronizationRegistry transactionRegistry,
               @Any Instance<MuYunJdbiConfigurer> configurers) {
         Jdbi jdbi = Jdbi.create(dataSource);
+        JdbiWrites.detectExternalTransaction(jdbi, () -> transactionRegistry.getTransactionKey() != null
+                && dataSource.getConfiguration().connectionPoolConfiguration().transactionIntegration()
+                        != TransactionIntegration.none());
         if (config.isInstallCommonPlugins()) {
             JdbiRecommendedPlugins.installCommon(jdbi);
         }

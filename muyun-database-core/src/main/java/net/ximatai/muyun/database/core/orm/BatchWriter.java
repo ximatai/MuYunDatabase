@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.Function;
 
 final class BatchWriter {
 
@@ -28,7 +29,7 @@ final class BatchWriter {
                                               List<? extends T> input,
                                               int chunkSize,
                                               Operation operation,
-                                              java.util.function.Function<T, Map<String, Object>> mapper) {
+                                              Function<T, Map<String, Object>> mapper) {
         Objects.requireNonNull(input, "batch input");
         if (chunkSize <= 0) {
             throw new IllegalArgumentException("chunkSize must be positive");
@@ -42,11 +43,12 @@ final class BatchWriter {
         return operations.inWriteBatch(tx -> {
             DBTable table = tx.resolveTable(schema, tableName);
             DBInfo.Type dialect = tx.getDBInfo().getDatabaseType();
-            if (!table.getColumnMap().containsKey(pkName)) {
-                throw new IllegalArgumentException("Unknown primary key column: " + pkName);
+            var primaryKey = table.getPrimaryKey();
+            if (primaryKey == null || !primaryKey.columns().equals(List.of(pkName))) {
+                throw new IllegalArgumentException("Batch writes require the mapped single-column primary key: " + pkName);
             }
 
-            var keys = new HashSet<ID>();
+            var keys = new HashSet<Object>();
             List<Plan<ID>> plans = new ArrayList<>(rows.size());
             for (int index = 0; index < rows.size(); index++) {
                 try {
@@ -59,17 +61,18 @@ final class BatchWriter {
                     }
                     Map<String, Object> transformed = new TreeMap<>(tx.transformDataForDB(table, values));
                     ID id = keyType.cast(values.get(pkName));
-                    if (id == null && operation != Operation.INSERT) {
+                    Object databaseKey = transformed.get(pkName);
+                    if (databaseKey == null && operation != Operation.INSERT) {
                         throw new IllegalArgumentException("The primary key value must not be null");
                     }
-                    if (id != null && !keys.add(id)) {
-                        throw new IllegalArgumentException("Duplicate primary key in batch: " + id);
+                    if (databaseKey != null && !keys.add(databaseKey)) {
+                        throw new IllegalArgumentException("Duplicate primary key in batch");
                     }
 
                     SqlPlanBuilder.PreparedSql sql = switch (operation) {
                         case INSERT -> prepareInsert(schema, table, transformed, dialect);
-                        case UPDATE -> SqlPlanBuilder.preparePatchUpdateSql(schema, tableName,
-                                transformed, table.getColumnMap(), pkName, "pk", dialect);
+                        case UPDATE -> SqlPlanBuilder.preparePatchUpdateSql(schema, tableName, transformed,
+                                Map.of(pkName, databaseKey), table.getColumnMap(), pkName, dialect);
                         case UPSERT -> SqlPlanBuilder.prepareAtomicUpsertSql(schema, tableName,
                                 List.copyOf(transformed.keySet()), pkName, transformed, dialect);
                     };
