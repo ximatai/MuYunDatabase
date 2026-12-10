@@ -29,10 +29,21 @@ OptionalLong affectedRows = updated.totalAffectedRows();
 int[] insertUsers(@Bind("id") List<String> ids, @Bind("name") List<String> names);
 ```
 
-Spring 和 Quarkus 在启动时应用相同的 Repository 方法签名校验。两个框架的 `@MuYunRepository` 代理支持 Jdbi 的 `@SqlBatch` 和 `@BatchChunkSize`，保留 Jdbi 的参数和异常约定，返回值须在方法内读取完毕，例如 `int[]` 或生成键列表。默认 `transactional = true` 时，代理在没有外层事务的情况下为整个方法开启一个事务，覆盖所有块。`transactional = false` 时，调用方负责事务边界，独立调用的前块可以先提交。SQL Object 可接受一次性迭代器和自定义绑定，因此代理只执行一次。直接用 Jdbi `attach` 或 `onDemand` 取得的 SQL Object 保留 Jdbi 原有分块行为，可用 Jdbi 事务包住整个调用。
+Spring 和 Quarkus 在启动时应用相同的 Repository 方法签名校验。两个框架的 `@MuYunRepository` 代理支持 Jdbi 的 `@SqlBatch` 和 `@BatchChunkSize`，保留 Jdbi 的参数和异常约定，返回值须在方法内读取完毕，例如 `int[]` 或生成键列表。没有外层事务且连接池采用默认 `autoCommit=true` 时，`transactional = true`（默认值）让代理为整个方法开启一个事务，覆盖所有块。`transactional = false` 时，调用方负责事务边界，独立调用的前块可以先提交。SQL Object 可接受一次性迭代器和自定义绑定，因此代理只执行一次。直接用 Jdbi `attach` 或 `onDemand` 取得的 SQL Object 保留 Jdbi 原有分块行为，可用 Jdbi 事务包住整个调用。
 
 ## 事务所有权
 
-- 映射批写在没有外层事务时使用一个本地事务，任一块失败即回滚整批。`JdbiDatabaseOperations` 独立写入及独立映射批写由 MuYun 处理可识别的序列化、死锁和锁等待失败，最多执行三次。独立 SQL Object 保留单次执行约定。
+- 映射批写独立执行时，连接池应保持默认 `autoCommit=true`。MuYun 为整个调用开启一个本地事务，任一块失败即回滚整批。`JdbiDatabaseOperations` 独立写入及独立映射批写由 MuYun 处理可识别的序列化、死锁和锁等待失败，最多执行三次。独立 SQL Object 保留单次执行约定。
 - 在 Spring、Quarkus 或原生 Jdbi 已开启的事务内，批量与单条写入加入同一个事务。写入失败应传播到事务边界，由事务所有者回滚并决定是否重跑整个事务。连接中断或其他提交结果不明确的失败直接传播。
 - `JdbiTransactionRunner.inTransaction` 只执行回调一次。明确可重放的回调可用 `inRetryingTransaction`。该方法只在自己拥有事务时重跑整个回调，每次失败后先完成回滚。回调中的外部副作用以及单条实体插入对对象的变更需由调用方管理。
+
+### Spring 手动提交连接池
+
+如果连接池默认 `autoCommit=false`，请使用与 Repository 实际数据源 B 对应的 Spring 事务管理器，通过 `TransactionTemplate` 明确提交或回滚的边界。让批写异常传播到模板，以便事务管理器回滚整批。
+
+```java
+TransactionTemplate transactionForB = new TransactionTemplate(transactionManagerB);
+int[] counts = transactionForB.execute(status -> repository.insertUsers(ids, names));
+```
+
+Jdbi 默认的本地事务处理器会把 `autoCommit=false` 视为已有事务，但仅凭此状态无法判断谁负责提交。Spring 的本地 JDBC 事务只提交其管理的数据源 A，即使 Spring 已把 B 的连接绑定到当前线程。B 缺少事务所有者时，批写可能正常返回而写入仍未持久化，连接归还池时可能回滚。

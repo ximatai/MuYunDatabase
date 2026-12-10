@@ -21,12 +21,14 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -97,12 +99,42 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
             TxProbeService service = context.getBean(TxProbeService.class);
             service.prepareSchema();
 
-            assertThrows(RuntimeException.class, service::failStandaloneSqlBatch);
-            assertEquals(0, service.countSqlRows());
+            var duplicate = assertThrows(UnableToExecuteStatementException.class, service::failStandaloneSqlBatch);
+            assertEquals("23505", assertInstanceOf(SQLException.class, duplicate.getCause()).getSQLState());
+            assertTrue(readCommittedSqlIds().isEmpty());
 
             assertThrows(RuntimeException.class, service::insertBatchesThenFail);
             assertEquals(0, service.countSqlRows());
             assertEquals(0, service.countOrmRows());
+
+            var repository = context.getBean(TxProbeRepository.class);
+            List<String> committedIds = List.of("standalone-1", "standalone-2", "standalone-3");
+            repository.insertSqlBatch(committedIds, "standalone");
+            assertEquals(committedIds, readCommittedSqlIds());
+        });
+    }
+
+    @Test
+    void springTransactionCommitsAndRollsBackBatchesWithAutoCommitDisabled() {
+        contextRunner.withPropertyValues("test.datasource.auto-commit=false").run(context -> {
+            var service = context.getBean(TxProbeService.class);
+            var repository = context.getBean(TxProbeRepository.class);
+            var transactionForB = context.getBean(TransactionTemplate.class);
+            assertFalse(context.getBean(HikariDataSource.class).isAutoCommit());
+            transactionForB.executeWithoutResult(status -> service.prepareSchema());
+
+            List<String> committedIds = List.of("committed-1", "committed-2", "committed-3");
+            transactionForB.executeWithoutResult(status -> {
+                repository.insertSqlBatch(committedIds, "committed");
+                assertTrue(readCommittedSqlIds().isEmpty());
+            });
+            assertEquals(committedIds, readCommittedSqlIds());
+
+            var duplicate = assertThrows(UnableToExecuteStatementException.class, () ->
+                    transactionForB.executeWithoutResult(status -> repository.insertSqlBatch(
+                            List.of("rollback-1", "rollback-2", "committed-1"), "rollback")));
+            assertEquals("23505", assertInstanceOf(SQLException.class, duplicate.getCause()).getSQLState());
+            assertEquals(committedIds, readCommittedSqlIds());
         });
     }
 
@@ -260,6 +292,12 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
         }
     }
 
+    private static List<String> readCommittedSqlIds() {
+        var independentDataSource = new DriverManagerDataSource(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        return new JdbcTemplate(independentDataSource).queryForList("select id from tx_probe_sql order by id", String.class);
+    }
+
     private static HikariConfig postgresConfig() {
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(POSTGRES.getJdbcUrl());
@@ -272,8 +310,10 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     static class PostgresDataSourceConfig {
         @Bean(destroyMethod = "close")
-        DataSource dataSource() {
-            return new HikariDataSource(postgresConfig());
+        HikariDataSource dataSource(@Value("${test.datasource.auto-commit:true}") boolean autoCommit) {
+            HikariConfig config = postgresConfig();
+            config.setAutoCommit(autoCommit);
+            return new HikariDataSource(config);
         }
     }
 
