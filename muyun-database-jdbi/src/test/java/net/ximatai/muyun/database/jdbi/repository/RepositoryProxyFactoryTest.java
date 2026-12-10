@@ -5,6 +5,7 @@ import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.EntityDao;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
+import net.ximatai.muyun.database.core.orm.Sort;
 import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +15,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -57,6 +59,22 @@ class RepositoryProxyFactoryTest {
         var factory = new RepositoryProxyFactory(Repository.class, null, manager((proxy, method, args) -> null));
         var failure = assertThrows(IllegalStateException.class, () -> factory.create(InvalidBatchRepository.class));
         assertTrue(failure.getMessage().startsWith("CRUD method is reserved by EntityDao and must not use SQL annotations:"));
+    }
+
+    @Test
+    void changingOnlyTheProjectionReturnTypeDoesNotCreateACustomOverload() {
+        var factory = new RepositoryProxyFactory(Repository.class, null, manager((proxy, method, args) -> null));
+        var failure = assertThrows(IllegalStateException.class, () -> factory.create(InvalidProjectionDao.class));
+        assertTrue(failure.getMessage().contains("Invalid EntityDao reserved method signature for 'queryFields'"));
+    }
+
+    @Repository
+    interface InvalidProjectionDao extends PureEntityDao {
+        @Override
+        default ArrayList<Map<String, Object>> queryFields(List<String> fields, Criteria criteria,
+                                                           PageRequest page, Sort... sorts) {
+            return new ArrayList<>();
+        }
     }
 
     @Repository

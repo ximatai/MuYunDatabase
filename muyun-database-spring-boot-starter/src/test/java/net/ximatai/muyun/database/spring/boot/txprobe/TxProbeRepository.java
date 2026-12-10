@@ -13,6 +13,13 @@ import java.util.List;
 @MuYunRepository
 public interface TxProbeRepository extends EntityDao<TxProbeOrmEntity, String> {
 
+    default String queryFields(String field) {
+        return "default:" + field;
+    }
+
+    @SqlQuery("select v_name from tx_probe_orm where id = :id and v_name = :name")
+    String queryFields(@Bind("id") String id, @Bind("name") String name);
+
     @SqlUpdate("insert into tx_probe_sql(id, v_name) values(:id, :name)")
     int insertSql(@Bind("id") String id, @Bind("name") String name);
 

@@ -38,7 +38,7 @@ public class NativeProbeResource {
         NativeProbeEntity entity = new NativeProbeEntity(id, "created");
         repository.insert(entity);
         repository.rename(id, "renamed");
-        String name = repository.findViaSql(id).getName();
+        String name = repository.queryFields(id);
         repository.deleteById(id);
         return "repository:" + name;
     }
@@ -73,6 +73,10 @@ public class NativeProbeResource {
 
     @MuYunRepository
     public interface NativeProbeRepository extends EntityDao<NativeProbeEntity, String> {
+        default String queryFields(String id) {
+            return findViaSql(id).getName();
+        }
+
         @SqlUpdate("update public.quarkus_native_probe set v_name = :name where id = :id")
         int rename(@Bind("id") String id, @Bind("name") String name);
 
