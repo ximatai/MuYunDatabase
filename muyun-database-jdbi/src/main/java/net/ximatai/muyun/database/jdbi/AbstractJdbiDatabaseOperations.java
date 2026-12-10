@@ -2,10 +2,12 @@ package net.ximatai.muyun.database.jdbi;
 
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.IMetaDataLoader;
+import net.ximatai.muyun.database.core.builder.TableWrapper;
 import net.ximatai.muyun.database.core.metadata.DBColumn;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.metadata.DBTable;
 import net.ximatai.muyun.database.core.sql.SqlPlanBuilder;
+import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.mapper.MapMapper;
 import org.jdbi.v3.core.mapper.RowMapper;
 
@@ -20,6 +22,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.function.BiFunction;
 import java.util.stream.Stream;
 
 abstract class AbstractJdbiDatabaseOperations<K> implements IDatabaseOperations<K> {
@@ -50,6 +53,16 @@ abstract class AbstractJdbiDatabaseOperations<K> implements IDatabaseOperations<
         return metaDataLoader instanceof JdbiMetaDataLoader loader
                 ? loader.getDefaultSchemaName()
                 : getDBInfo().getDefaultSchemaName();
+    }
+
+    <R> R withFreshTableInfo(Handle handle, TableWrapper table, BiFunction<String, DBInfo, R> callback) {
+        if (!(metaDataLoader instanceof JdbiMetaDataLoader loader)) {
+            return IDatabaseOperations.super.withFreshTableInfo(table, callback);
+        }
+        String schema = table.getSchema() == null || table.getSchema().isBlank()
+                ? getDefaultSchemaName()
+                : table.getSchema();
+        return loader.withFreshTableInfo(handle, schema, table, info -> callback.apply(schema, info));
     }
 
     @Override

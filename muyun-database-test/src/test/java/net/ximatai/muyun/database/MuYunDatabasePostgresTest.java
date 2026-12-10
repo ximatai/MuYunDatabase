@@ -373,7 +373,11 @@ public class MuYunDatabasePostgresTest extends MuYunDatabaseUsageExamplesTestBas
         assertFalse(unchanged.isChanged(), unchanged.getStatements().toString());
         assertFalse(manager.ensureTable(table, MigrationOptions.strict()).isChanged());
         table.getIndexes().getFirst().predicate("\"deleted\" = TRUE AND \"status\" IN ('ACTIVE', 'WAITING')");
-        assertTrue(manager.ensureTable(table, MigrationOptions.dryRun()).hasNonAdditiveChanges());
+        var replacement = manager.ensureTable(table, MigrationOptions.dryRun());
+        assertEquals(List.of(MigrationChange.Type.DROP_INDEX, MigrationChange.Type.CREATE_INDEX),
+                replacement.getChanges().stream().map(MigrationChange::getType).toList());
+        assertEquals(List.of(MigrationChange.Risk.DESTRUCTIVE, MigrationChange.Risk.SAFE_ADDITIVE),
+                replacement.getChanges().stream().map(MigrationChange::getRisk).toList());
         assertThrows(net.ximatai.muyun.database.core.orm.OrmException.class,
                 () -> manager.ensureTable(table, MigrationOptions.strict()));
         table.getIndexes().getFirst().predicate("\"deleted\" = FALSE AND \"status\" IN ('ACTIVE', 'WAITING')");

@@ -1,5 +1,7 @@
 package net.ximatai.muyun.database.jdbi;
 
+import net.ximatai.muyun.database.core.builder.TableWrapper;
+import net.ximatai.muyun.database.core.metadata.DBInfo;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.PreparedBatch;
@@ -12,6 +14,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 /**
@@ -34,6 +37,11 @@ public class JdbiDatabaseOperations<K> extends AbstractJdbiDatabaseOperations<K>
 
     public Class<K> getPkType() {
         return pkType;
+    }
+
+    @Override
+    public <R> R withFreshTableInfo(TableWrapper table, BiFunction<String, DBInfo, R> callback) {
+        return getJdbi().withHandle(handle -> withFreshTableInfo(handle, table, callback));
     }
 
     /**

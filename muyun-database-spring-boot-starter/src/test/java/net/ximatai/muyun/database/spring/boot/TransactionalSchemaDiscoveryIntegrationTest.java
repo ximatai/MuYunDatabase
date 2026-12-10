@@ -13,6 +13,7 @@ import net.ximatai.muyun.database.core.orm.SchemaManager;
 import net.ximatai.muyun.database.jdbi.JdbiDatabaseOperations;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
 import net.ximatai.muyun.database.jdbi.JdbiTransactionRunner;
+import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -284,6 +285,12 @@ class TransactionalSchemaDiscoveryIntegrationTest {
         public <R> R withFreshDBInfo(Function<DBInfo, R> callback) {
             runHook();
             return super.withFreshDBInfo(callback);
+        }
+
+        @Override
+        public <R> R withFreshTableInfo(Handle handle, String schema, TableWrapper table, Function<DBInfo, R> callback) {
+            runHook();
+            return super.withFreshTableInfo(handle, schema, table, callback);
         }
 
         private void runHook() {
