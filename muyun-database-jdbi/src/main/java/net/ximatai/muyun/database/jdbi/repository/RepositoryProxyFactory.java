@@ -271,10 +271,18 @@ public final class RepositoryProxyFactory {
             if (type == null) {
                 return NONE;
             }
+            Class<?>[] parameters = method.getParameterTypes();
+            boolean reservedParameters = false;
             for (DaoSignature signature : type.signatures) {
-                if (signature.matches(method)) {
-                    return type;
+                if (signature.matchesParameters(parameters)) {
+                    reservedParameters = true;
+                    if (signature.matchesReturnType(method.getReturnType())) {
+                        return type;
+                    }
                 }
+            }
+            if (!reservedParameters && (method.isDefault() || hasJdbiSqlAnnotation(method))) {
+                return NONE;
             }
             String expected = Arrays.stream(type.signatures)
                     .map(signature -> signature.description(type.methodName))
@@ -344,10 +352,9 @@ public final class RepositoryProxyFactory {
     }
 
     private record DaoSignature(boolean legacy, Class<?> returns, Class<?>... parameters) {
-        boolean matches(Method method) {
-            Class<?>[] actual = method.getParameterTypes();
+        boolean matchesParameters(Class<?>[] actual) {
             if (!legacy) {
-                return returns == method.getReturnType() && Arrays.equals(parameters, actual);
+                return Arrays.equals(parameters, actual);
             }
             // Original CRUD APIs accept specialized entity/ID arguments, covariant results,
             // boxed counts and overloads that omit the trailing sort varargs.
@@ -361,7 +368,13 @@ public final class RepositoryProxyFactory {
                     return false;
                 }
             }
-            Class<?> result = method.getReturnType();
+            return true;
+        }
+
+        boolean matchesReturnType(Class<?> result) {
+            if (!legacy) {
+                return returns == result;
+            }
             if (returns == Object.class) {
                 return result != void.class && result != Void.class;
             }

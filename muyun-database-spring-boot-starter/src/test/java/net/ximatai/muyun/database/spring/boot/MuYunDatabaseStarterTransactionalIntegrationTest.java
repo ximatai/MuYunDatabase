@@ -384,6 +384,8 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
             Criteria criteria = Criteria.of().eq("name", "orm");
             Sort byId = Sort.asc("id");
             var page = PageRequest.of(1, 1);
+            assertEquals("default:name", repository.queryFields("name"));
+            assertEquals("orm", repository.queryFields("a", "orm"));
             assertEquals(List.of(Map.of("id", "a")), repository.queryFields(List.of("id"), criteria, page, byId));
             var first = repository.seek(criteria, 1, null, byId);
             assertEquals(1, first.records().size());

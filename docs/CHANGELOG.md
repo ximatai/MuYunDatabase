@@ -2,6 +2,10 @@
 
 本文档按版本记录面向使用者的功能、行为、兼容性和迁移说明。
 
+## 待发布
+
+- 修复 3.27.1 新增 DAO 方法导致已有业务重载在创建 Repository 时失败的问题。Spring Boot 和 Quarkus 的业务接口可以同时使用 `default String queryFields(String field)`、显式 SQL 重载和内置字段投影。[分派与启动校验](API_CONTRACT.md#4-启动期校验fail-fast)
+
 ## 3.27.1
 
 - Spring 多数据源场景中，独立批写按目标连接的事务状态执行。将连接池配置为手动提交时，由该数据源自己的事务管理器负责提交或回滚。[配置示例](BATCH_WRITES.md)

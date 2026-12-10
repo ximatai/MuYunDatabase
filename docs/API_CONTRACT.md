@@ -11,9 +11,10 @@
 
 1. 统一入口为 `@MuYunRepository` + `EntityDao<T, ID>`。
 2. 不支持方法名推断生成 SQL。
-3. 仅支持两类方法：
+3. 支持以下三类方法：
    1. `EntityDao` 约定方法（开箱 CRUD/查询分页/表结构拉齐）。
-   2. 显式 SQL 注解方法（Jdbi SQL Object 注解）。
+   2. Java 接口默认方法。
+   3. 显式 SQL 注解方法（Jdbi SQL Object 注解）。
 4. 当仓库继承 `EntityDao<T, ID>` 时，框架自动为实体 `T` 注册 Jdbi BeanMapper，`@SqlQuery` 返回 `T` / `List<T>` 无需显式 `@RegisterBeanMapper`。
 5. 上述自动映射仅作用于 `EntityDao` 混合仓库；纯 Jdbi DAO（未继承 `EntityDao`）遵循 Jdbi 默认映射规则。
 
@@ -57,9 +58,9 @@ int upsert(T entity);
 ## 4. 启动期校验（Fail Fast）
 
 1. DAO 接口必须标注 `@MuYunRepository`。
-2. 非 `EntityDao` 方法必须标注 Jdbi SQL Object 注解（`@SqlQuery/@SqlUpdate/@SqlBatch`）。
-3. 若声明了 `EntityDao` 保留方法名但签名不匹配（参数/返回不一致），启动直接失败。
-4. 不允许通过方法重载/重定义覆盖 `EntityDao` 的既有语义。
+2. 匹配 `EntityDao` 内置签名的方法由平台执行，禁止在其上声明 Jdbi SQL 注解。原有 CRUD 兼容签名也适用此规则。
+3. 同名方法的参数列表不匹配任何内置或兼容签名时，接口默认方法执行其方法体；抽象方法须声明 `@SqlQuery`、`@SqlUpdate` 或 `@SqlBatch`。
+4. 已匹配参数列表但返回类型不符合该签名要求，或抽象重载缺少 SQL 注解时，创建代理即失败。
 
 ## 5. 表结构拉齐策略（稳定）
 
