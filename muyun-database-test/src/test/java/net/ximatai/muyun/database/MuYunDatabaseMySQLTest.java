@@ -17,6 +17,7 @@ import net.ximatai.muyun.database.core.orm.OrmException;
 import net.ximatai.muyun.database.core.orm.RuntimeColumnMapper;
 import net.ximatai.muyun.database.core.orm.RuntimeTableGateway;
 import net.ximatai.muyun.database.core.orm.SchemaManager;
+import net.ximatai.muyun.database.core.orm.TableMeta;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.JdbcDatabaseContainer;
@@ -36,8 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 public class MuYunDatabaseMySQLTest extends MuYunDatabaseUsageExamplesTestBase {
 
     @Container
-//    private static final JdbcDatabaseContainer postgresContainer = new MySQLContainer("mysql:8.4.5")
-    private static final JdbcDatabaseContainer container = new MySQLContainer()
+    private static final JdbcDatabaseContainer<?> container = new MySQLContainer<>(
+            System.getenv().getOrDefault("MUYUN_TEST_MYSQL_IMAGE", "mysql:5.7.34"))
             .withDatabaseName("testdb")
             .withUsername("root")
             .withPassword("testpass");
@@ -60,6 +61,31 @@ public class MuYunDatabaseMySQLTest extends MuYunDatabaseUsageExamplesTestBase {
     @Override
     Class<?> getEntityClass() {
         return TestEntityForMysql.class;
+    }
+
+    @Test
+    void singleTableBatchPreservesColumnCollationAndConvertedKeys() {
+        db.execute("""
+                create table read_contract_collation (
+                    id integer primary key,
+                    code varchar(20) character set latin1 collate latin1_swedish_ci
+                )
+                """);
+        db.execute("insert into read_contract_collation values (1, 'token')");
+        var gateway = RuntimeTableGateway.of(db, TableMeta.builder("read_contract_collation")
+                .id("id", "id", ColumnType.INT, Integer.class)
+                .field("code", "code", ColumnType.VARCHAR, String.class)
+                .build());
+
+        var keys = List.of(LookupCode.TOKEN, "token ", "absent");
+        var hits = gateway.findFieldsByKeys("code", keys, List.of("id"), Criteria.of(), 3);
+        assertEquals(List.of(LookupCode.TOKEN, "token "), List.copyOf(hits.keySet()));
+        assertEquals(Map.of("id", 1), hits.get(LookupCode.TOKEN));
+        assertEquals(Map.of("id", 1), hits.get("token "));
+    }
+
+    private enum LookupCode {
+        TOKEN
     }
 
     @Test

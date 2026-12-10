@@ -1,6 +1,7 @@
 package net.ximatai.muyun.database.core.orm;
 
 import net.ximatai.muyun.database.core.IDatabaseOperations;
+import net.ximatai.muyun.database.core.metadata.DBInfo;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -8,6 +9,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
@@ -53,32 +55,45 @@ final class BatchKeyRead {
             readColumns.add(id.getColumnName());
         }
         String projection = readColumns.stream().map(plan::quote).collect(Collectors.joining(", "));
+        var columnLabels = readColumns.stream().map(column -> column.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
         String position = "_muyun_batch_position";
-        while (metadata.findByColumnName(position) != null) {
+        while (columnLabels.contains(position)) {
             position += "_";
         }
 
+        String keyColumn = plan.quote(keyField.getColumnName());
         List<K> orderedKeys = new ArrayList<>(result.keySet());
         for (int start = 0; start < values.size(); ) {
             int end = start + Math.min(chunkSize, values.size() - start);
             Map<String, Object> params = new HashMap<>(plan.filter().getParams());
-            List<String> selects = new ArrayList<>(end - start);
+            List<String> predicates = new ArrayList<>(end - start);
+            List<String> matches = new ArrayList<>(end - start);
             for (int i = start; i < end; i++) {
                 String bind = "batch_" + (i - start);
-                String predicate = plan.quote(keyField.getColumnName()) + " = :" + bind;
-                String selection = projection + ", " + i + " AS " + position;
-                selects.add(plan.selectFrom(selection)
-                        + SingleTableReadPlan.where(SingleTableReadPlan.and(plan.filter().getSql(), predicate)));
+                String predicate = keyColumn + " = :" + bind;
+                predicates.add(predicate);
+                matches.add("CASE WHEN " + predicate + " THEN " + i + " END");
                 params.put(bind, values.get(i));
             }
 
-            String sql = String.join(" UNION ALL ", selects);
+            // Keep comparisons between the column and each bind so its type and collation apply to every key.
+            // More than one caller key can match the same row under database equality.
+            String cases = String.join(", ", matches);
+            String positions = plan.type() == DBInfo.Type.POSTGRESQL
+                    ? "ARRAY_TO_STRING(ARRAY[" + cases + "], ',')"
+                    : "CONCAT_WS(',', " + cases + ")";
+            String condition = SingleTableReadPlan.and(plan.filter().getSql(),
+                    "(" + String.join(" OR ", predicates) + ")");
+            String sql = plan.selectFrom(projection + ", " + positions + " AS " + plan.quote(position))
+                    + SingleTableReadPlan.where(condition);
             if (grouped) {
-                sql += " ORDER BY " + position + ", " + plan.quote(id.getColumnName());
+                sql += " ORDER BY " + plan.quote(id.getColumnName());
             }
             for (Map<String, Object> row : operations.query(sql, params)) {
-                int index = ((Number) SingleTableReadPlan.columnValue(row, position)).intValue();
-                result.get(orderedKeys.get(index)).add(mapper.apply(row));
+                String indexes = (String) SingleTableReadPlan.columnValue(row, position);
+                for (String index : indexes.split(",")) {
+                    result.get(orderedKeys.get(Integer.parseInt(index))).add(mapper.apply(row));
+                }
             }
             start = end;
         }

@@ -126,9 +126,18 @@ final class SingleTableReadScenarios {
         assertEquals(3, reads.statements.size());
         assertEquals(List.of("_muyun_batch_position", "n_amount"),
                 reads.lastColumns.stream().sorted().toList());
-        assertEquals(List.of(true, true, false), reads.statements.stream().map(sql -> sql.contains("UNION ALL")).toList());
+        assertTrue(reads.statements.stream().allMatch(sql -> sql.split("read_contract_sale", -1).length == 2));
         assertTrue(reads.statements.stream().noneMatch(sql -> sql.contains("large_payload") || sql.contains("SELECT *")));
         assertEquals(rows, runtime.findFieldsByKeys("v_code", codes, List.of("amount"), visible, 2));
+
+        var firstAmount = new BigDecimal("33.1");
+        var sameAmount = new BigDecimal("33.1000");
+        var equivalent = runtime.groupFieldsByKeys("amount", List.of(firstAmount, sameAmount), List.of("code"), visible, 2);
+        assertSame(firstAmount, equivalent.keySet().iterator().next());
+        assertSame(sameAmount, List.copyOf(equivalent.keySet()).getLast());
+        assertEquals(List.of(Map.of("code", "C"), Map.of("code", "D")), equivalent.get(firstAmount));
+        assertEquals(equivalent.get(firstAmount), equivalent.get(sameAmount));
+        assertNotSame(equivalent.get(firstAmount).getFirst(), equivalent.get(sameAmount).getFirst());
         assertEquals(List.of(5, 2, 3), orm.findByKeys(Sale.class, "code", codes, visible, 2).values().stream()
                 .map(sale -> sale.id).toList());
         assertEquals(List.of("E", "B", "C"), List.copyOf(runtime.findByKeys("code", codes, visible, 2).keySet()));
