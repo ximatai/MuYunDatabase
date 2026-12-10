@@ -1,5 +1,7 @@
 package net.ximatai.muyun.database.core.orm.sql;
 
+import net.ximatai.muyun.database.core.metadata.DBTable;
+
 import java.util.List;
 
 public class PostgresMigrationSqlDialect implements MigrationSqlDialect {
@@ -88,6 +90,11 @@ public class PostgresMigrationSqlDialect implements MigrationSqlDialect {
         String uniqueString = unique ? "unique " : "";
         String where = predicate == null ? "" : " where " + predicate;
         return "create " + uniqueString + "index " + indexName + " on " + schemaDotTable + "(" + String.join(",", columns) + ")" + where + ";";
+    }
+
+    @Override
+    public boolean sameIndexPredicate(String actual, String expected, DBTable table) {
+        return PostgresIndexPredicate.equivalent(actual, expected, table);
     }
 
     @Override

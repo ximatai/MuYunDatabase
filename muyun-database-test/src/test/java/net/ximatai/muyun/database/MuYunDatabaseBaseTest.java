@@ -97,6 +97,16 @@ public abstract class MuYunDatabaseBaseTest {
         return dataSource;
     }
 
+    @Test
+    void targetedSchemaDiscoveryDoesNotGrowWithUnrelatedTables() {
+        SchemaDiscoveryChecks.targetedDiscoveryDoesNotGrow(getDataSource(), db);
+    }
+
+    @Test
+    void oldSharedMetadataLoadCannotPublishAfterReset() throws Exception {
+        SchemaDiscoveryChecks.oldCacheLoadCannotPublishAfterReset(getDataSource(), db);
+    }
+
     @BeforeAll
     void setUp() {
         jdbi = Jdbi.create(getDataSource())

@@ -88,9 +88,11 @@ class SchemaManagerTest {
         TableWrapper table = TableWrapper.withName("contract")
                 .setPrimaryKey(Column.of("id").setType(ColumnType.UUID).setPrimaryKey());
 
-        assertThrows(RuntimeException.class,
+        var failure = assertThrows(RuntimeException.class,
                 () -> new SchemaManager(operations).ensureTable(table, MigrationOptions.execute()));
 
+        assertEquals("simulated DDL failure", failure.getMessage());
+        assertTrue(failure.getSuppressed()[0].getMessage().contains("public.contract failed at step 1"));
         assertEquals(1, loader.resetCount);
     }
 

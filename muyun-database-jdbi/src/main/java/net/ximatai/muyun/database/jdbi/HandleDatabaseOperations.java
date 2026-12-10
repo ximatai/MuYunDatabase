@@ -1,6 +1,7 @@
 package net.ximatai.muyun.database.jdbi;
 
 import net.ximatai.muyun.database.core.IMetaDataLoader;
+import net.ximatai.muyun.database.core.builder.TableWrapper;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.mapper.RowMapper;
@@ -13,6 +14,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 class HandleDatabaseOperations<K> extends AbstractJdbiDatabaseOperations<K> {
@@ -42,6 +44,11 @@ class HandleDatabaseOperations<K> extends AbstractJdbiDatabaseOperations<K> {
             return loader.withFreshDBInfo(handle, callback);
         }
         return super.withFreshDBInfo(callback);
+    }
+
+    @Override
+    public <R> R withFreshTableInfo(TableWrapper table, BiFunction<String, DBInfo, R> callback) {
+        return withFreshTableInfo(handle, table, callback);
     }
 
     @Override

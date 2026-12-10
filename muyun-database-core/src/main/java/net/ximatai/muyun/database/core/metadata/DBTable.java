@@ -43,14 +43,14 @@ public class DBTable extends TableBase {
         return this;
     }
 
-    public Map<String, DBColumn> getColumnMap() {
+    public synchronized Map<String, DBColumn> getColumnMap() {
         if (columnMap == null) {
             columnMap = iMetaDataLoader.getColumnMap(schema, name);
         }
         return columnMap;
     }
 
-    public List<DBIndex> getIndexList() {
+    public synchronized List<DBIndex> getIndexList() {
         if (indexList == null) {
             indexList = iMetaDataLoader.getIndexList(schema, name);
         }
@@ -69,15 +69,15 @@ public class DBTable extends TableBase {
         return getColumnMap().get(column);
     }
 
-    public void resetColumns() {
+    public synchronized void resetColumns() {
         this.columnMap = null;
     }
 
-    public void resetIndexes() {
+    public synchronized void resetIndexes() {
         this.indexList = null;
     }
 
-    public DBPrimaryKey getPrimaryKey() {
+    public synchronized DBPrimaryKey getPrimaryKey() {
         if (!primaryKeyLoaded) {
             primaryKey = iMetaDataLoader.getPrimaryKey(schema, name);
             primaryKeyLoaded = true;
@@ -85,14 +85,14 @@ public class DBTable extends TableBase {
         return primaryKey;
     }
 
-    public List<DBUniqueConstraint> getUniqueConstraints() {
+    public synchronized List<DBUniqueConstraint> getUniqueConstraints() {
         if (uniqueConstraints == null) {
             uniqueConstraints = iMetaDataLoader.getUniqueConstraints(schema, name);
         }
         return uniqueConstraints;
     }
 
-    public List<DBForeignKey> getForeignKeys() {
+    public synchronized List<DBForeignKey> getForeignKeys() {
         if (foreignKeys == null) {
             foreignKeys = iMetaDataLoader.getForeignKeys(schema, name);
         }
