@@ -89,8 +89,9 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
         return withHandle(handle -> {
             try {
                 Connection connection = handle.getConnection();
-                DBInfo discovered = new DBInfo(connection.getMetaData().getDatabaseProductName())
-                        .setName(connection.getCatalog());
+                DatabaseMetaData metadata = connection.getMetaData();
+                DBInfo discovered = new DBInfo(metadata.getDatabaseProductName()).setName(connection.getCatalog());
+                String product = discovered.getTypeName().toLowerCase(Locale.ROOT);
                 if (schema == null || schema.isBlank()) {
                     return discovered; // The planner reports the invalid schema.
                 }
@@ -102,19 +103,17 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
                             : parent.getSchema();
                     tables.computeIfAbsent(parentSchema, ignored -> new LinkedHashSet<>()).add(parent.getName());
                 }
-                tables.forEach((name, tableNames) -> {
-                    String schemaQuery = discovered.getDatabaseType() == DBInfo.Type.MYSQL
-                            ? "select 1 from information_schema.SCHEMATA where SCHEMA_NAME = :schema"
-                            : "select 1 from pg_catalog.pg_namespace where nspname = :schema";
-                    if (handle.createQuery(schemaQuery).bind("schema", name).mapTo(int.class).findFirst().isEmpty()) {
-                        return;
+                for (var entry : tables.entrySet()) {
+                    String name = entry.getKey();
+                    if (!schemaExists(handle, metadata, product, name)) {
+                        continue;
                     }
                     DBSchema dbSchema = new DBSchema(name);
                     discovered.addSchema(dbSchema);
-                    for (String tableName : tableNames) {
-                        loadTable(handle, discovered.getDatabaseType(), name, tableName).ifPresent(dbSchema::addTable);
+                    for (String tableName : entry.getValue()) {
+                        loadTable(handle, metadata, product, name, tableName).ifPresent(dbSchema::addTable);
                     }
-                });
+                }
                 return discovered;
             } catch (Exception e) {
                 throw new MuYunDatabaseException(e.getMessage(), READ_METADATA_ERROR, e);
@@ -122,25 +121,65 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
         });
     }
 
-    private Optional<DBTable> loadTable(Handle handle, DBInfo.Type type, String schema, String table) {
-        String sql = switch (type) {
-            case MYSQL -> """
+    private boolean schemaExists(Handle handle, DatabaseMetaData metadata, String product, String schema)
+            throws SQLException {
+        String sql = switch (product) {
+            case "mysql" -> "select 1 from information_schema.SCHEMATA where SCHEMA_NAME = :schema";
+            case "postgresql" -> "select 1 from pg_catalog.pg_namespace where nspname = :schema";
+            default -> null;
+        };
+        if (sql != null) {
+            return handle.createQuery(sql).bind("schema", schema).mapTo(int.class).findFirst().isPresent();
+        }
+        try (ResultSet rows = metadata.getSchemas(null, literalPattern(metadata, schema))) {
+            while (rows.next()) {
+                if (schema.equals(rows.getString("TABLE_SCHEM"))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private Optional<DBTable> loadTable(Handle handle, DatabaseMetaData metadata, String product,
+                                        String schema, String table) throws SQLException {
+        if (table == null) {
+            return Optional.empty();
+        }
+        String sql = switch (product) {
+            case "mysql" -> """
                     select TABLE_COMMENT
                     from information_schema.TABLES
                     where TABLE_SCHEMA = :schema and TABLE_NAME = :table and TABLE_TYPE = 'BASE TABLE'
                     """;
-            case POSTGRESQL -> """
+            case "postgresql" -> """
                     select pg_catalog.obj_description(tbl.oid, 'pg_class')
                     from pg_catalog.pg_class tbl
                     join pg_catalog.pg_namespace ns on ns.oid = tbl.relnamespace
                     where ns.nspname = :schema and tbl.relname = :table and tbl.relkind in ('r', 'p')
                     """;
+            default -> null;
         };
-        return handle.createQuery(sql)
-                .bind("schema", schema)
-                .bind("table", table)
-                .map((rs, ctx) -> new DBTable(this).setSchema(schema).setName(table).setDescription(rs.getString(1)))
-                .findFirst();
+        if (sql != null) {
+            return handle.createQuery(sql)
+                    .bind("schema", schema)
+                    .bind("table", table)
+                    .map((rs, ctx) -> new DBTable(this).setSchema(schema).setName(table).setDescription(rs.getString(1)))
+                    .findFirst();
+        }
+
+        // Compatibility databases may expose PostgreSQL-like catalogs without
+        // implementing functions such as obj_description.
+        try (ResultSet rows = metadata.getTables(null, literalPattern(metadata, schema),
+                literalPattern(metadata, table), new String[]{"TABLE"})) {
+            while (rows.next()) {
+                if (schema.equals(rows.getString("TABLE_SCHEM")) && table.equals(rows.getString("TABLE_NAME"))) {
+                    return Optional.of(new DBTable(this).setSchema(schema).setName(table)
+                            .setDescription(rows.getString("REMARKS")));
+                }
+            }
+            return Optional.empty();
+        }
     }
 
     /** Resolves the database default without populating the shared schema cache. */
