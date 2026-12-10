@@ -66,7 +66,7 @@ jobs:
           changed_files="$(git diff --name-only "$PR_BASE_SHA...$PR_HEAD_SHA")"
           echo "$changed_files"
 
-          if grep -Eq '^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|\.github/workflows/gradle\.yml|muyun-database-core/|muyun-database-jdbi/|muyun-database-spring-boot-starter/|muyun-database-test/)' <<< "$changed_files"; then
+          if grep -Eq '^(build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|\.github/workflows/gradle\.yml|muyun-database-core/|muyun-database-jdbi/|muyun-database-spring-boot-starter/|muyun-database-test/|samples/flyway-upgrade/)' <<< "$changed_files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -89,7 +89,7 @@ jobs:
 
       - name: DB regression test
         if: steps.changes.outputs.run == 'true'
-        run: ./gradlew :muyun-database-test:test :muyun-database-spring-boot-starter:test -Pmuyun.test.includeTags=db
+        run: ./gradlew :muyun-database-test:test :muyun-database-spring-boot-starter:test :flyway-upgrade-sample:test -Pmuyun.test.includeTags=db
 
       - name: Skip DB regression test
         if: steps.changes.outputs.run != 'true'
