@@ -3,12 +3,13 @@ package net.ximatai.muyun.database.core.orm;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 
-import java.util.HashMap;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -99,7 +100,7 @@ public class RuntimeTableGateway {
     }
 
     public List<Map<String, Object>> queryColumns(Criteria criteria, PageRequest pageRequest, Sort... sorts) {
-        return queryColumns("*", criteria, pageRequest, sorts);
+        return readPlan(criteria).query(operations, "*", Objects.requireNonNull(pageRequest, "pageRequest"), sorts);
     }
 
     /**
@@ -117,16 +118,74 @@ public class RuntimeTableGateway {
      */
     public List<Map<String, Object>> queryFields(List<String> fieldNames, Criteria criteria,
                                                   PageRequest pageRequest, Sort... sorts) {
-        if (tableMeta == null) {
-            throw new OrmException(OrmException.Code.INVALID_MAPPING,
-                    "Field projection requires a TableMeta-backed RuntimeTableGateway");
-        }
+        List<FieldMeta> fields = projection(fieldNames);
+        SingleTableReadPlan plan = readPlan(criteria);
+        String selection = fields.stream()
+                .map(FieldMeta::getColumnName)
+                .map(plan::quote)
+                .collect(Collectors.joining(", "));
+        return plan.query(operations, selection, Objects.requireNonNull(pageRequest, "pageRequest"), sorts)
+                .stream().map(row -> projectedRow(row, fields)).toList();
+    }
+
+    public CursorPage<Map<String, Object>> seek(Criteria criteria, int limit, SeekCursor after, Sort... sorts) {
+        TableMeta metadata = requireReadMetadata("Seek");
+        return SeekRead.execute(operations, readPlan(criteria), metadata, null, limit, after, sorts,
+                this::toFieldMap);
+    }
+
+    public CursorPage<Map<String, Object>> seekFields(List<String> fieldNames, Criteria criteria, int limit,
+                                                       SeekCursor after, Sort... sorts) {
+        List<FieldMeta> fields = projection(fieldNames);
+        return SeekRead.execute(operations, readPlan(criteria), tableMeta, fields, limit, after, sorts,
+                row -> projectedRow(row, fields));
+    }
+
+    public <K> Map<K, Map<String, Object>> findByKeys(String keyField, Collection<K> keys,
+                                                    Criteria criteria, int chunkSize) {
+        return BatchKeyRead.unique(batchKeys(keyField, keys, null, criteria, chunkSize, false, this::mappedRow));
+    }
+
+    public <K> Map<K, Map<String, Object>> findFieldsByKeys(String keyField, Collection<K> keys,
+                                                          List<String> fieldNames, Criteria criteria, int chunkSize) {
+        List<FieldMeta> fields = projection(fieldNames);
+        return BatchKeyRead.unique(batchKeys(keyField, keys, fields, criteria, chunkSize, false,
+                row -> projectedRow(row, fields)));
+    }
+
+    public <K> Map<K, List<Map<String, Object>>> groupByKeys(String keyField, Collection<K> keys,
+                                                            Criteria criteria, int chunkSize) {
+        return batchKeys(keyField, keys, null, criteria, chunkSize, true, this::mappedRow);
+    }
+
+    public <K> Map<K, List<Map<String, Object>>> groupFieldsByKeys(String keyField, Collection<K> keys,
+                                                                  List<String> fieldNames, Criteria criteria, int chunkSize) {
+        List<FieldMeta> fields = projection(fieldNames);
+        return batchKeys(keyField, keys, fields, criteria, chunkSize, true, row -> projectedRow(row, fields));
+    }
+
+    <K, T> Map<K, List<T>> batchKeys(String keyField, Collection<K> keys, List<FieldMeta> fields,
+                                     Criteria criteria, int chunkSize, boolean grouped,
+                                     Function<Map<String, Object>, T> mapper) {
+        TableMeta metadata = requireReadMetadata("Batch keys");
+        SingleTableReadPlan plan = readPlan(criteria);
+        FieldMeta key = metadata.findByColumnName(plan.resolveColumn(keyField));
+        return BatchKeyRead.execute(operations, plan, metadata, key, keys, fields, chunkSize, grouped,
+                valueConverter, mapper);
+    }
+
+    private Map<String, Object> mappedRow(Map<String, Object> row) {
+        return projectedRow(row, tableMeta.getFields());
+    }
+
+    private List<FieldMeta> projection(List<String> fieldNames) {
+        TableMeta metadata = requireReadMetadata("Field projection");
         if (fieldNames == null || fieldNames.isEmpty()) {
             throw new OrmException(OrmException.Code.INVALID_CRITERIA, "Field projection must not be empty");
         }
         var selected = new HashSet<String>();
-        List<FieldMeta> fields = fieldNames.stream().map(name -> {
-            FieldMeta field = tableMeta.findByFieldName(name);
+        return fieldNames.stream().map(name -> {
+            FieldMeta field = metadata.findByFieldName(name);
             if (field == null) {
                 throw new OrmException(OrmException.Code.INVALID_CRITERIA, "Unknown projection field: " + name);
             }
@@ -135,40 +194,15 @@ public class RuntimeTableGateway {
             }
             return field;
         }).toList();
-        String selection = fields.stream()
-                .map(field -> SqlIdentifiers.quote(field.getColumnName(), databaseType()))
-                .collect(Collectors.joining(", "));
-        return queryColumns(selection, criteria, pageRequest, sorts).stream()
-                .map(row -> projectedRow(row, fields))
-                .toList();
     }
 
     private Map<String, Object> projectedRow(Map<String, Object> row, List<FieldMeta> fields) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (FieldMeta field : fields) {
-            Object value = columnValue(row, field.getColumnName());
+            Object value = SingleTableReadPlan.columnValue(row, field.getColumnName());
             result.put(field.getFieldName(), value == null ? null : fieldValue(value, field));
         }
         return result;
-    }
-
-    private List<Map<String, Object>> queryColumns(String selection, Criteria criteria,
-                                                    PageRequest pageRequest, Sort... sorts) {
-        Objects.requireNonNull(criteria, "criteria must not be null");
-        Objects.requireNonNull(pageRequest, "pageRequest must not be null");
-        CompiledCriteria compiled = compile(criteria);
-
-        StringBuilder sql = new StringBuilder("SELECT ").append(selection).append(" FROM ").append(qualifiedTable());
-        if (!compiled.getSql().isBlank()) {
-            sql.append(" WHERE ").append(compiled.getSql());
-        }
-        appendOrderBy(sql, sorts);
-        sql.append(" LIMIT :limit OFFSET :offset");
-
-        Map<String, Object> params = new HashMap<>(compiled.getParams());
-        params.put("limit", pageRequest.getLimit());
-        params.put("offset", pageRequest.getOffset());
-        return operations.query(sql.toString(), params);
     }
 
     public List<Map<String, Object>> list(Criteria criteria, Sort... sorts) {
@@ -176,60 +210,28 @@ public class RuntimeTableGateway {
     }
 
     public List<Map<String, Object>> listColumns(Criteria criteria, Sort... sorts) {
-        Objects.requireNonNull(criteria, "criteria must not be null");
-        CompiledCriteria compiled = compile(criteria);
-
-        StringBuilder sql = new StringBuilder("SELECT * FROM ").append(qualifiedTable());
-        if (!compiled.getSql().isBlank()) {
-            sql.append(" WHERE ").append(compiled.getSql());
-        }
-        appendOrderBy(sql, sorts);
-
-        return operations.query(sql.toString(), compiled.getParams());
+        return readPlan(criteria).query(operations, "*", null, sorts);
     }
 
     public PageResult<Map<String, Object>> pageQuery(Criteria criteria, PageRequest pageRequest, Sort... sorts) {
-        long total = count(criteria);
-        return PageResult.of(query(criteria, pageRequest, sorts), total, pageRequest);
+        PageResult<Map<String, Object>> page = pageQueryColumns(criteria, pageRequest, sorts);
+        return PageResult.of(toFieldRows(page.getRecords()), page.getTotal(), pageRequest);
     }
 
     public PageResult<Map<String, Object>> pageQueryColumns(Criteria criteria, PageRequest pageRequest, Sort... sorts) {
-        long total = count(criteria);
-        return PageResult.of(queryColumns(criteria, pageRequest, sorts), total, pageRequest);
+        Objects.requireNonNull(pageRequest, "pageRequest must not be null");
+        SingleTableReadPlan plan = readPlan(criteria);
+        long total = plan.count(operations);
+        return PageResult.of(plan.query(operations, "*", pageRequest, sorts), total, pageRequest);
     }
 
-    /**
-     * Tests whether any stored row matches the supplied criteria. Empty criteria match any row.
-     * Include any tenant or soft-delete filters in the criteria when they are needed.
-     *
-     * @param criteria filters for the existence query
-     * @return whether a matching row exists
-     * @throws NullPointerException if criteria is null
-     */
+    /** Tests for a matching row. Empty criteria match any row. */
     public boolean exists(Criteria criteria) {
-        Objects.requireNonNull(criteria, "criteria must not be null");
-        CompiledCriteria compiled = compile(criteria);
-
-        StringBuilder sql = new StringBuilder("SELECT 1 FROM ").append(qualifiedTable());
-        if (!compiled.getSql().isBlank()) {
-            sql.append(" WHERE ").append(compiled.getSql());
-        }
-        sql.append(" LIMIT 1");
-
-        Map<String, Object> row = operations.row(sql.toString(), compiled.getParams());
-        return row != null && !row.isEmpty();
+        return readPlan(criteria).exists(operations);
     }
 
     public long count(Criteria criteria) {
-        Objects.requireNonNull(criteria, "criteria must not be null");
-        CompiledCriteria compiled = compile(criteria);
-
-        StringBuilder sql = new StringBuilder("SELECT COUNT(*) AS total_count FROM ").append(qualifiedTable());
-        if (!compiled.getSql().isBlank()) {
-            sql.append(" WHERE ").append(compiled.getSql());
-        }
-        Long count = CountValueResolver.resolve(operations.row(sql.toString(), compiled.getParams()));
-        return count == null ? 0L : count;
+        return readPlan(criteria).count(operations);
     }
 
     /**
@@ -240,56 +242,16 @@ public class RuntimeTableGateway {
         return aggregateResult(criteria, aggregateQuery).rows().stream().map(AggregateRow::asMap).toList();
     }
 
-    /**
-     * Runs a metadata-governed aggregate and returns rows together with their projection definition.
-     * This projection-only API deliberately does not accept SQL fragments, HAVING clauses, aggregate ordering, or pagination.
-     */
+    /** Runs a metadata-governed aggregate and returns its projection definition with the rows. */
     public AggregateResult aggregateResult(Criteria criteria, AggregateQuery aggregateQuery) {
-        Objects.requireNonNull(criteria, "criteria must not be null");
-        Objects.requireNonNull(aggregateQuery, "aggregateQuery must not be null");
-        requireAggregateMetadata();
-        CompiledCriteria compiled = compile(criteria);
-        List<String> groupColumns = aggregateQuery.groupByFields().stream().map(field -> {
-            validateAggregateGroupBy(field);
-            return resolveColumn(field);
-        }).toList();
-        List<String> selectParts = new java.util.ArrayList<>();
-        for (int i = 0; i < groupColumns.size(); i++) {
-            selectParts.add(SqlIdentifiers.quote(groupColumns.get(i), databaseType()) + " AS g" + i);
-        }
-        for (int i = 0; i < aggregateQuery.selections().size(); i++) {
-            AggregateSelection selection = aggregateQuery.selections().get(i);
-            AggregateCapabilities.validateSelection(selection, selectionFieldMeta(selection));
-            String expression = selection.operation() == AggregateOperation.COUNT ? "COUNT(*)"
-                    : selection.operation().name() + "(" + SqlIdentifiers.quote(resolveColumn(selection.field()), databaseType()) + ")";
-            selectParts.add(expression + " AS a" + i);
-        }
-        StringBuilder sql = new StringBuilder("SELECT ").append(String.join(", ", selectParts))
-                .append(" FROM ").append(qualifiedTable());
-        if (!compiled.getSql().isBlank()) sql.append(" WHERE ").append(compiled.getSql());
-        if (!groupColumns.isEmpty()) sql.append(" GROUP BY ").append(groupColumns.stream()
-                .map(column -> SqlIdentifiers.quote(column, databaseType())).collect(java.util.stream.Collectors.joining(", ")));
-        List<AggregateRow> rows = operations.query(sql.toString(), compiled.getParams()).stream()
-                .map(row -> new AggregateRow(aggregateRow(row, aggregateQuery))).toList();
-        return new AggregateResult(aggregateQuery, rows);
+        TableMeta metadata = requireReadMetadata("Runtime table aggregates");
+        return new AggregateRead(readPlan(criteria), metadata, aggregateQuery, valueConverter).execute(operations);
     }
 
-    private Map<String, Object> aggregateRow(Map<String, Object> row, AggregateQuery query) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        for (int i = 0; i < query.groupByFields().size(); i++) {
-            String field = query.groupByFields().get(i);
-            result.put(field, aggregateFieldValue(columnValue(row, "g" + i), field));
-        }
-        for (int i = 0; i < query.selections().size(); i++) {
-            AggregateSelection selection = query.selections().get(i);
-            Object value = columnValue(row, "a" + i);
-            result.put(selection.key(), aggregateSelectionValue(value, selection));
-        }
-        return result;
-    }
-
-    private Object aggregateFieldValue(Object value, String fieldOrColumn) {
-        return fieldValue(value, resolveFieldMeta(fieldOrColumn));
+    /** Counts the groups that pass WHERE and HAVING, then reads the requested group page. */
+    public PageResult<AggregateRow> pageAggregate(Criteria criteria, AggregateQuery aggregateQuery, PageRequest page) {
+        TableMeta metadata = requireReadMetadata("Runtime table aggregates");
+        return new AggregateRead(readPlan(criteria), metadata, aggregateQuery, valueConverter).page(operations, page);
     }
 
     private Object fieldValue(Object value, FieldMeta fieldMeta) {
@@ -303,40 +265,6 @@ public class RuntimeTableGateway {
         } catch (RuntimeException ex) {
             throw new OrmException(OrmException.Code.INVALID_ENTITY, ex.getMessage(), ex);
         }
-    }
-
-    private Object aggregateSelectionValue(Object value, AggregateSelection selection) {
-        try {
-            return AggregateCapabilities.normalizeSelectionValue(value, selection,
-                    selectionFieldMeta(selection), valueConverter);
-        } catch (OrmException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            throw new OrmException(OrmException.Code.INVALID_ENTITY, ex.getMessage(), ex);
-        }
-    }
-
-    private void validateAggregateGroupBy(String field) {
-        if (tableMeta != null) {
-            AggregateCapabilities.validateGroupBy(resolveFieldMeta(field), field);
-        }
-    }
-
-    private FieldMeta selectionFieldMeta(AggregateSelection selection) {
-        return selection.field() == null ? null : resolveFieldMeta(selection.field());
-    }
-
-    private void requireAggregateMetadata() {
-        if (tableMeta == null) {
-            throw new OrmException(OrmException.Code.INVALID_MAPPING,
-                    "Runtime table aggregates require a TableMeta-backed RuntimeTableGateway");
-        }
-    }
-
-    private static Object columnValue(Map<String, Object> row, String alias) {
-        if (row.containsKey(alias)) return row.get(alias);
-        return row.entrySet().stream().filter(entry -> alias.equalsIgnoreCase(entry.getKey()))
-                .findFirst().map(Map.Entry::getValue).orElse(null);
     }
 
     public int patchWhere(Map<String, Object> patchValues, Map<String, Object> whereValues) {
@@ -391,20 +319,6 @@ public class RuntimeTableGateway {
         return fields;
     }
 
-    private void appendOrderBy(StringBuilder sql, Sort... sorts) {
-        if (sorts == null || sorts.length == 0) {
-            return;
-        }
-        List<String> parts = java.util.Arrays.stream(sorts)
-                .filter(Objects::nonNull)
-                .map(sort -> SqlIdentifiers.quote(resolveColumn(sort.getField()), databaseType())
-                        + " " + sort.getDirection().name())
-                .toList();
-        if (!parts.isEmpty()) {
-            sql.append(" ORDER BY ").append(String.join(", ", parts));
-        }
-    }
-
     private String resolveColumn(String fieldOrColumn) {
         if (fieldOrColumn == null || fieldOrColumn.isBlank()) {
             throw new OrmException(OrmException.Code.INVALID_CRITERIA, "Unknown or unsafe field: " + fieldOrColumn);
@@ -434,15 +348,19 @@ public class RuntimeTableGateway {
         return tableMeta.findByColumnName(columnName);
     }
 
-    private CompiledCriteria compile(Criteria criteria) {
-        if (tableMeta != null) {
-            return criteriaCompiler.compile(criteria, tableMeta, databaseType());
-        }
-        return criteriaCompiler.compile(criteria, columnResolver, databaseType());
+    SingleTableReadPlan readPlan(Criteria criteria) {
+        DBInfo.Type type = databaseType();
+        return new SingleTableReadPlan(SqlIdentifiers.qualified(schema, tableName, type), type, columnResolver,
+                tableMeta == null ? criteriaCompiler.compile(criteria, columnResolver, type)
+                        : criteriaCompiler.compile(criteria, tableMeta, type));
     }
 
-    private String qualifiedTable() {
-        return SqlIdentifiers.qualified(schema, tableName, databaseType());
+    private TableMeta requireReadMetadata(String operation) {
+        if (tableMeta == null) {
+            throw new OrmException(OrmException.Code.INVALID_MAPPING,
+                    operation + " requires a TableMeta-backed RuntimeTableGateway");
+        }
+        return tableMeta;
     }
 
     private DBInfo.Type databaseType() {

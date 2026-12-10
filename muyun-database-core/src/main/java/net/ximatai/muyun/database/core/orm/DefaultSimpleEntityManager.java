@@ -3,8 +3,7 @@ package net.ximatai.muyun.database.core.orm;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -187,25 +186,7 @@ public class DefaultSimpleEntityManager implements SimpleEntityManager {
 
     @Override
     public <T> List<T> findAll(Class<T> entityClass, PageRequest pageRequest, Sort... sorts) {
-        Objects.requireNonNull(entityClass, "entityClass must not be null");
-        Objects.requireNonNull(pageRequest, "pageRequest must not be null");
-
-        EntityMeta meta = resolveMeta(entityClass);
-        String schemaDotTable = SqlIdentifiers.qualified(schema(meta), meta.getTableName(), databaseType());
-
-        StringBuilder sql = new StringBuilder("SELECT * FROM ")
-                .append(schemaDotTable);
-        appendOrderBy(sql, meta, sorts);
-        sql.append(" LIMIT :limit OFFSET :offset");
-
-        Map<String, Object> params = new HashMap<>();
-        params.put("limit", pageRequest.getLimit());
-        params.put("offset", pageRequest.getOffset());
-
-        List<Map<String, Object>> rows = operations.query(sql.toString(), params);
-        return rows.stream()
-                .map(row -> EntityMapper.fromMap(meta, row, entityClass, valueConverter))
-                .collect(Collectors.toList());
+        return query(entityClass, Criteria.of(), pageRequest, sorts);
     }
 
     @Override
@@ -215,13 +196,7 @@ public class DefaultSimpleEntityManager implements SimpleEntityManager {
 
     @Override
     public <T> PageResult<T> pageFindAll(Class<T> entityClass, PageRequest pageRequest, Sort... sorts) {
-        Objects.requireNonNull(entityClass, "entityClass must not be null");
-        Objects.requireNonNull(pageRequest, "pageRequest must not be null");
-
-        EntityMeta meta = resolveMeta(entityClass);
-        long total = countTotal(meta, null, Map.of());
-        List<T> records = findAll(entityClass, pageRequest, sorts);
-        return PageResult.of(records, total, pageRequest);
+        return pageQuery(entityClass, Criteria.of(), pageRequest, sorts);
     }
 
     @Override
@@ -234,49 +209,16 @@ public class DefaultSimpleEntityManager implements SimpleEntityManager {
         Objects.requireNonNull(entityClass, "entityClass must not be null");
         Objects.requireNonNull(criteria, "criteria must not be null");
         Objects.requireNonNull(pageRequest, "pageRequest must not be null");
-
         EntityMeta meta = resolveMeta(entityClass);
-        CompiledCriteria compiled = criteriaCompiler.compile(criteria, meta, databaseType());
-
-        StringBuilder sql = new StringBuilder("SELECT * FROM ")
-                .append(SqlIdentifiers.qualified(schema(meta), meta.getTableName(), databaseType()));
-        if (!compiled.getSql().isEmpty()) {
-            sql.append(" WHERE ").append(compiled.getSql());
-        }
-
-        appendOrderBy(sql, meta, sorts);
-        sql.append(" LIMIT :limit OFFSET :offset");
-
-        Map<String, Object> params = new HashMap<>(compiled.getParams());
-        params.put("limit", pageRequest.getLimit());
-        params.put("offset", pageRequest.getOffset());
-
-        List<Map<String, Object>> rows = operations.query(sql.toString(), params);
-        return rows.stream()
-                .map(row -> EntityMapper.fromMap(meta, row, entityClass, valueConverter))
-                .collect(Collectors.toList());
+        return readEntities(entityClass, meta, readPlan(meta, criteria), pageRequest, sorts);
     }
 
     @Override
     public <T> List<T> list(Class<T> entityClass, Criteria criteria, Sort... sorts) {
         Objects.requireNonNull(entityClass, "entityClass must not be null");
         Objects.requireNonNull(criteria, "criteria must not be null");
-
         EntityMeta meta = resolveMeta(entityClass);
-        CompiledCriteria compiled = criteriaCompiler.compile(criteria, meta, databaseType());
-
-        StringBuilder sql = new StringBuilder("SELECT * FROM ")
-                .append(SqlIdentifiers.qualified(schema(meta), meta.getTableName(), databaseType()));
-        if (!compiled.getSql().isEmpty()) {
-            sql.append(" WHERE ").append(compiled.getSql());
-        }
-
-        appendOrderBy(sql, meta, sorts);
-
-        List<Map<String, Object>> rows = operations.query(sql.toString(), compiled.getParams());
-        return rows.stream()
-                .map(row -> EntityMapper.fromMap(meta, row, entityClass, valueConverter))
-                .collect(Collectors.toList());
+        return readEntities(entityClass, meta, readPlan(meta, criteria), null, sorts);
     }
 
     @Override
@@ -289,25 +231,96 @@ public class DefaultSimpleEntityManager implements SimpleEntityManager {
         Objects.requireNonNull(entityClass, "entityClass must not be null");
         Objects.requireNonNull(criteria, "criteria must not be null");
         Objects.requireNonNull(pageRequest, "pageRequest must not be null");
-
         EntityMeta meta = resolveMeta(entityClass);
-        CompiledCriteria compiled = criteriaCompiler.compile(criteria, meta, databaseType());
-        long total = countTotal(meta, compiled.getSql(), compiled.getParams());
-        List<T> records = query(entityClass, criteria, pageRequest, sorts);
-        return PageResult.of(records, total, pageRequest);
+        SingleTableReadPlan plan = readPlan(meta, criteria);
+        long total = plan.count(operations);
+        return PageResult.of(readEntities(entityClass, meta, plan, pageRequest, sorts), total, pageRequest);
     }
 
     @Override
     public <T> long count(Class<T> entityClass, Criteria criteria) {
         Objects.requireNonNull(entityClass, "entityClass must not be null");
         Objects.requireNonNull(criteria, "criteria must not be null");
+        return readPlan(resolveMeta(entityClass), criteria).count(operations);
+    }
 
+    @Override
+    public <T> List<Map<String, Object>> queryFields(Class<T> entityClass, List<String> fields,
+                                                      Criteria criteria, PageRequest page, Sort... sorts) {
+        return gateway(resolveMeta(entityClass)).queryFields(fields, criteria, page, sorts);
+    }
+
+    @Override
+    public <T> CursorPage<T> seek(Class<T> entityClass, Criteria criteria, int limit,
+                                   SeekCursor after, Sort... sorts) {
         EntityMeta meta = resolveMeta(entityClass);
-        if (criteria.isEmpty()) {
-            return countTotal(meta, null, Map.of());
-        }
-        CompiledCriteria compiled = criteriaCompiler.compile(criteria, meta, databaseType());
-        return countTotal(meta, compiled.getSql(), compiled.getParams());
+        return SeekRead.execute(operations, readPlan(meta, criteria), meta.asTableMeta(), null, limit, after, sorts,
+                row -> EntityMapper.fromMap(meta, row, entityClass, valueConverter));
+    }
+
+    @Override
+    public <T> CursorPage<Map<String, Object>> seekFields(Class<T> entityClass, List<String> fields,
+                                                           Criteria criteria, int limit, SeekCursor after, Sort... sorts) {
+        return gateway(resolveMeta(entityClass)).seekFields(fields, criteria, limit, after, sorts);
+    }
+
+    @Override
+    public <T, K> Map<K, T> findByKeys(Class<T> entityClass, String keyField, Collection<K> keys,
+                                       Criteria criteria, int chunkSize) {
+        EntityMeta meta = resolveMeta(entityClass);
+        return BatchKeyRead.unique(gateway(meta).batchKeys(keyField, keys, null, criteria, chunkSize, false,
+                row -> EntityMapper.fromMap(meta, row, entityClass, valueConverter)));
+    }
+
+    @Override
+    public <T, K> Map<K, Map<String, Object>> findFieldsByKeys(Class<T> entityClass, String keyField,
+                                                              Collection<K> keys, List<String> fields,
+                                                              Criteria criteria, int chunkSize) {
+        return gateway(resolveMeta(entityClass)).findFieldsByKeys(keyField, keys, fields, criteria, chunkSize);
+    }
+
+    @Override
+    public <T, K> Map<K, List<T>> groupByKeys(Class<T> entityClass, String keyField, Collection<K> keys,
+                                             Criteria criteria, int chunkSize) {
+        EntityMeta meta = resolveMeta(entityClass);
+        return gateway(meta).batchKeys(keyField, keys, null, criteria, chunkSize, true,
+                row -> EntityMapper.fromMap(meta, row, entityClass, valueConverter));
+    }
+
+    @Override
+    public <T, K> Map<K, List<Map<String, Object>>> groupFieldsByKeys(Class<T> entityClass, String keyField,
+                                                                     Collection<K> keys, List<String> fields,
+                                                                     Criteria criteria, int chunkSize) {
+        return gateway(resolveMeta(entityClass)).groupFieldsByKeys(keyField, keys, fields, criteria, chunkSize);
+    }
+
+    @Override
+    public <T> AggregateResult aggregateResult(Class<T> entityClass, Criteria criteria, AggregateQuery query) {
+        return gateway(resolveMeta(entityClass)).aggregateResult(criteria, query);
+    }
+
+    @Override
+    public <T> PageResult<AggregateRow> pageAggregate(Class<T> entityClass, Criteria criteria,
+                                                      AggregateQuery query, PageRequest page) {
+        return gateway(resolveMeta(entityClass)).pageAggregate(criteria, query, page);
+    }
+
+    private RuntimeTableGateway gateway(EntityMeta meta) {
+        return RuntimeTableGateway.of(operations, meta.asTableMeta(), valueConverter);
+    }
+
+    private SingleTableReadPlan readPlan(EntityMeta meta, Criteria criteria) {
+        DBInfo.Type type = databaseType();
+        TableMeta tableMeta = meta.asTableMeta();
+        return new SingleTableReadPlan(SqlIdentifiers.qualified(schema(meta), meta.getTableName(), type), type,
+                tableMeta, criteriaCompiler.compile(criteria, tableMeta, type));
+    }
+
+    private <T> List<T> readEntities(Class<T> entityClass, EntityMeta meta, SingleTableReadPlan plan,
+                                      PageRequest page, Sort... sorts) {
+        return plan.query(operations, "*", page, sorts).stream()
+                .map(row -> EntityMapper.fromMap(meta, row, entityClass, valueConverter))
+                .collect(Collectors.toList());
     }
 
     @Override
@@ -328,39 +341,6 @@ public class DefaultSimpleEntityManager implements SimpleEntityManager {
             return meta.getSchema();
         }
         return operations.getDefaultSchemaName();
-    }
-
-    private long countTotal(EntityMeta meta, String whereSql, Map<String, Object> params) {
-        String schemaDotTable = SqlIdentifiers.qualified(schema(meta), meta.getTableName(), databaseType());
-        StringBuilder sql = new StringBuilder("SELECT COUNT(*) AS total_count FROM ").append(schemaDotTable);
-        if (whereSql != null && !whereSql.isBlank()) {
-            sql.append(" WHERE ").append(whereSql);
-        }
-        Map<String, Object> row = operations.row(sql.toString(), params == null ? Map.of() : params);
-        Long count = CountValueResolver.resolve(row);
-        return count == null ? 0L : count;
-    }
-
-    private void appendOrderBy(StringBuilder sql, EntityMeta meta, Sort... sorts) {
-        if (sorts == null || sorts.length == 0) {
-            return;
-        }
-
-        List<String> parts = new ArrayList<>();
-        for (Sort sort : sorts) {
-            if (sort == null) {
-                continue;
-            }
-            String columnName = meta.resolveColumnName(sort.getField());
-            if (columnName == null || !SqlIdentifiers.isSafe(columnName)) {
-                throw new OrmException(OrmException.Code.INVALID_CRITERIA, "Unknown or unsafe sort field: " + sort.getField());
-            }
-            parts.add(SqlIdentifiers.quote(columnName, databaseType()) + " " + sort.getDirection().name());
-        }
-
-        if (!parts.isEmpty()) {
-            sql.append(" ORDER BY ").append(String.join(", ", parts));
-        }
     }
 
     private DBInfo.Type databaseType() {
