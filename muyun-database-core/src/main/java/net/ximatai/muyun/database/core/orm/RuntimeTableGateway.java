@@ -112,7 +112,7 @@ public class RuntimeTableGateway {
                                                 BatchWriter.Operation operation) {
         return BatchWriter.write(operations, schema, tableName, primaryKeyColumnName(), Object.class,
                 rows, chunkSize, operation,
-                row -> toColumnMap(Objects.requireNonNull(row, "batch row"), OrmException.Code.INVALID_ENTITY),
+                row -> toColumnMap(Objects.requireNonNull(row, "batch row"), OrmException.Code.INVALID_ENTITY, true),
                 Function.identity());
     }
 
@@ -303,6 +303,11 @@ public class RuntimeTableGateway {
     }
 
     private Map<String, Object> toColumnMap(Map<String, Object> values, OrmException.Code conversionErrorCode) {
+        return toColumnMap(values, conversionErrorCode, false);
+    }
+
+    private Map<String, Object> toColumnMap(Map<String, Object> values, OrmException.Code conversionErrorCode,
+                                            boolean rejectAliases) {
         Map<String, Object> columns = new LinkedHashMap<>();
         if (values == null || values.isEmpty()) {
             return columns;
@@ -310,6 +315,9 @@ public class RuntimeTableGateway {
         values.forEach((field, value) -> {
             FieldMeta fieldMeta = resolveFieldMeta(field);
             String column = fieldMeta == null ? resolveColumn(field) : fieldMeta.getColumnName();
+            if (rejectAliases && columns.containsKey(column)) {
+                throw new OrmException(conversionErrorCode, "Multiple batch fields map to column: " + column);
+            }
             Object databaseValue;
             try {
                 databaseValue = fieldMeta == null

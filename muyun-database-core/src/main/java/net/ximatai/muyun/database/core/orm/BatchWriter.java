@@ -62,7 +62,8 @@ final class BatchWriter {
                     }
                     Map<String, Object> transformed = new TreeMap<>(tx.transformDataForDB(table, values));
                     Object databaseKey = transformed.get(pkName);
-                    ID id = databaseKey == null ? null : explicitKeyMapper.apply(values.get(pkName));
+                    ID id = databaseKey == null ? null : Objects.requireNonNull(
+                            explicitKeyMapper.apply(values.get(pkName)), "Mapped primary key");
                     if (databaseKey == null && operation != Operation.INSERT) {
                         throw new IllegalArgumentException("The primary key value must not be null");
                     }
