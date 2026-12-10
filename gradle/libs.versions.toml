@@ -8,7 +8,7 @@ postgresql = "42.7.15"
 mysql = "9.7.0"
 
 slf4j = "2.0.17"
-logback = "1.5.37"
+logback = "1.6.8"
 spring-boot = "4.2.0"
 spring-framework = "7.1.0"
 jackson = "2.22.3"
