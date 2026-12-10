@@ -11,6 +11,7 @@ import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
 import net.ximatai.muyun.database.jdbi.JdbiRecommendedPlugins;
 import net.ximatai.muyun.database.jdbi.JdbiTransactionRunner;
+import net.ximatai.muyun.database.jdbi.JdbiWrites;
 import net.ximatai.muyun.database.spring.boot.sql.MuYunRepositoryFactory;
 import net.ximatai.muyun.database.spring.boot.sql.repository.MuYunRepositoryCatalog;
 import org.jdbi.v3.core.Jdbi;
@@ -23,6 +24,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.ClassUtils;
@@ -44,6 +46,11 @@ public class MuYunDatabaseAutoConfiguration {
                 ? new TransactionAwareDataSourceProxy(dataSource)
                 : dataSource;
         Jdbi jdbi = Jdbi.create(effectiveDataSource);
+        if (effectiveDataSource instanceof TransactionAwareDataSourceProxy proxy) {
+            JdbiWrites.detectExternalTransaction(jdbi, () ->
+                    TransactionSynchronizationManager.isActualTransactionActive()
+                            && TransactionSynchronizationManager.hasResource(proxy.getTargetDataSource()));
+        }
 
         if (properties.isInstallCommonPlugins()) {
             JdbiRecommendedPlugins.installCommon(jdbi);

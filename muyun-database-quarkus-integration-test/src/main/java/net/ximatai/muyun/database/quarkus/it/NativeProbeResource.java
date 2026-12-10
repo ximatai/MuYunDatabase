@@ -13,8 +13,12 @@ import net.ximatai.muyun.database.quarkus.MuYunRepository;
 import org.jdbi.v3.json.Json;
 import org.jdbi.v3.sqlobject.config.RegisterBeanMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.statement.BatchChunkSize;
+import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+
+import java.util.List;
 
 @Path("/muyun/native-probe")
 public class NativeProbeResource {
@@ -44,12 +48,15 @@ public class NativeProbeResource {
     public String transactionRollback() {
         String id = "native-probe-tx-1";
         repository.deleteById(id);
+        repository.deleteById(id + "-mapped");
+        repository.deleteById(id + "-sql");
         try {
             service.insertAndRollback(id);
         } catch (IllegalStateException expected) {
             // expected rollback probe
         }
-        return repository.findById(id) == null ? "transaction:rolled-back" : "transaction:leaked";
+        return repository.findById(id) == null && repository.findById(id + "-mapped") == null
+                && repository.findById(id + "-sql") == null ? "transaction:rolled-back" : "transaction:leaked";
     }
 
     @GET
@@ -68,6 +75,10 @@ public class NativeProbeResource {
     public interface NativeProbeRepository extends EntityDao<NativeProbeEntity, String> {
         @SqlUpdate("update public.quarkus_native_probe set v_name = :name where id = :id")
         int rename(@Bind("id") String id, @Bind("name") String name);
+
+        @SqlBatch("insert into public.quarkus_native_probe (id, v_name) values (:id, :name)")
+        @BatchChunkSize(1)
+        int[] insertViaSqlBatch(@Bind("id") List<String> ids, @Bind("name") String name);
 
         @SqlQuery("select id, v_name as name from public.quarkus_native_probe where id = :id")
         @RegisterBeanMapper(NativeProbeEntity.class)

@@ -188,6 +188,22 @@ public interface IDatabaseOperations<K> {
     }
 
     /**
+     * Runs a complete mapped batch on a single transaction-bound operations instance.
+     * Implementations must join an existing transaction or own a new transaction.
+     */
+    default <R> R inWriteBatch(java.util.function.Function<IDatabaseOperations<K>, R> callback) {
+        throw new UnsupportedOperationException("Transactional writes are not supported by this IDatabaseOperations implementation");
+    }
+
+    default <ID> PreparedBatchResult<ID> executeWriteBatch(String sql, List<Map<String, Object>> params,
+                                                          String generatedKeyColumn, Class<ID> keyType) {
+        throw new UnsupportedOperationException("Prepared batch writes are not supported by this IDatabaseOperations implementation");
+    }
+
+    record PreparedBatchResult<ID>(int[] counts, List<ID> generatedKeys) {
+    }
+
+    /**
      * 批量插入记录（使用默认模式）
      */
     default List<K> insertList(String tableName, List<Map<String, Object>> list) {

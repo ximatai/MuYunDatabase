@@ -4,6 +4,10 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.builder.Index;
+import net.ximatai.muyun.database.core.orm.AggregateQuery;
+import net.ximatai.muyun.database.core.orm.Criteria;
+import net.ximatai.muyun.database.core.orm.PageRequest;
+import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.database.core.orm.MuYunEntitySchemaCustomizer;
 import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
@@ -25,6 +29,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -54,6 +59,15 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
             .withUserConfiguration(PostgresDataSourceConfig.class, TxIntegrationConfig.class);
 
     @Test
+    void mappedRepositoryExecutesSeekLookupAndAggregation() {
+        contextRunner.run(context -> {
+            TxProbeService service = context.getBean(TxProbeService.class);
+            service.prepareSchema();
+            service.verifyRepositoryReadOperations();
+        });
+    }
+
+    @Test
     void shouldRollbackCrudAndCustomSqlWhenUsingUnifiedRepository() {
         contextRunner.run(context -> {
             TxProbeService service = context.getBean(TxProbeService.class);
@@ -61,6 +75,21 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
 
             assertThrows(RuntimeException.class, service::insertBothThenFail);
 
+            assertEquals(0, service.countSqlRows());
+            assertEquals(0, service.countOrmRows());
+        });
+    }
+
+    @Test
+    void laterSqlBatchChunkRollsBackSpringCrudAndExplicitWrites() {
+        contextRunner.run(context -> {
+            TxProbeService service = context.getBean(TxProbeService.class);
+            service.prepareSchema();
+
+            assertThrows(RuntimeException.class, service::failStandaloneSqlBatch);
+            assertEquals(0, service.countSqlRows());
+
+            assertThrows(RuntimeException.class, service::insertBatchesThenFail);
             assertEquals(0, service.countSqlRows());
             assertEquals(0, service.countOrmRows());
         });
@@ -225,6 +254,48 @@ class MuYunDatabaseStarterTransactionalIntegrationTest {
             repository.insert(entity);
 
             throw new RuntimeException("force rollback");
+        }
+
+        void verifyRepositoryReadOperations() {
+            repository.insertBatch(List.of(probeEntity("a"), probeEntity("b")), 2);
+            Criteria criteria = Criteria.of().eq("name", "orm");
+            Sort byId = Sort.asc("id");
+            var page = PageRequest.of(1, 1);
+            assertEquals(List.of(Map.of("id", "a")), repository.queryFields(List.of("id"), criteria, page, byId));
+            var first = repository.seek(criteria, 1, null, byId);
+            assertEquals(1, first.records().size());
+            assertEquals(List.of(Map.of("id", "b")), repository
+                    .seekFields(List.of("id"), criteria, 1, first.nextCursor(), byId).records());
+            assertEquals(java.util.Set.of("a", "b"),
+                    repository.findByKeys("id", List.of("b", "a", "missing"), criteria, 1).keySet());
+            assertEquals(Map.of("a", Map.of("id", "a")),
+                    repository.findFieldsByKeys("id", List.of("a"), List.of("id"), criteria, 1));
+            assertEquals(2, repository.groupByKeys("name", List.of("orm"), criteria, 1).get("orm").size());
+            assertEquals(2, repository.groupFieldsByKeys("name", List.of("orm"),
+                    List.of("id"), criteria, 1).get("orm").size());
+            var aggregate = AggregateQuery.builder().groupBy("name").count("total").build();
+            assertEquals(2L, repository.aggregateResult(criteria, aggregate).rows().getFirst().value("total"));
+            assertEquals(1L, repository.pageAggregate(criteria, aggregate, page).getTotal());
+        }
+
+        void failStandaloneSqlBatch() {
+            repository.insertSqlBatch(List.of("standalone-1", "standalone-2", "standalone-1"), "batch");
+        }
+
+        @Transactional
+        public void insertBatchesThenFail() {
+            repository.insertSql("existing", "single SQL");
+            repository.insert(probeEntity("ordinary"));
+            assertEquals(2, repository.insertBatch(List.of(probeEntity("batch-1"), probeEntity("batch-2")), 1)
+                    .totalAffectedRows().orElseThrow());
+            repository.insertSqlBatch(List.of("sql-1", "sql-2", "existing"), "batch SQL");
+        }
+
+        private TxProbeOrmEntity probeEntity(String id) {
+            TxProbeOrmEntity entity = new TxProbeOrmEntity();
+            entity.id = id;
+            entity.name = "orm";
+            return entity;
         }
 
         int countSqlRows() {

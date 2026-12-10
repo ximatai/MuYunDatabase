@@ -26,6 +26,7 @@ import org.jboss.jandex.ParameterizedType;
 import org.jboss.jandex.Type;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.spi.ObserverMethod;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -61,6 +62,7 @@ public class MuYunDatabaseQuarkusProcessor {
                     .types(Type.create(repository, Type.Kind.CLASS))
                     .scope(ApplicationScoped.class)
                     .unremovable()
+                    .startup(ObserverMethod.DEFAULT_PRIORITY - 1)
                     .supplier(recorder.repositorySupplier(repository.toString()))
                     .setRuntimeInit()
                     .done());
@@ -156,6 +158,7 @@ public class MuYunDatabaseQuarkusProcessor {
                         "org.jdbi.v3.sqlobject.statement.internal.SqlScriptsHandler",
                         "org.jdbi.v3.sqlobject.statement.internal.SqlUpdateHandler",
                         "org.jdbi.v3.sqlobject.statement.internal.SqlObjectStatementConfiguration",
+                        "net.ximatai.muyun.database.jdbi.JdbiWrites$ExternalTransaction",
                         "org.jdbi.v3.json.JsonConfig",
                         "org.jdbi.v3.jackson2.Jackson2Config",
                         "org.jdbi.v3.postgres.PostgresTypes",

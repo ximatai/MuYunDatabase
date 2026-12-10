@@ -3,6 +3,7 @@ package net.ximatai.muyun.database.core.orm;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 
+import java.lang.invoke.MethodType;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -147,6 +148,34 @@ public class DefaultSimpleEntityManager implements SimpleEntityManager {
 
         Map<String, Object> body = EntityMapper.toMap(meta, entity, true, true, valueConverter);
         return executeUpsert(schema(meta), meta.getTableName(), body, meta.getIdColumnName());
+    }
+
+    @Override
+    public <T, ID> BatchWriteResult<ID> insertBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        return writeBatch(entityType, entities, chunkSize, BatchWriter.Operation.INSERT);
+    }
+
+    @Override
+    public <T, ID> BatchWriteResult<ID> updateByIdBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        return writeBatch(entityType, entities, chunkSize, BatchWriter.Operation.UPDATE);
+    }
+
+    @Override
+    public <T, ID> BatchWriteResult<ID> upsertBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        return writeBatch(entityType, entities, chunkSize, BatchWriter.Operation.UPSERT);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T, ID> BatchWriteResult<ID> writeBatch(Class<T> entityType, List<? extends T> entities,
+                                                    int chunkSize, BatchWriter.Operation operation) {
+        EntityMeta meta = resolveMeta(entityType);
+        Class<?> fieldType = meta.getIdField().getFieldType();
+        Class<ID> keyType = (Class<ID>) MethodType.methodType(fieldType).wrap().returnType();
+        return BatchWriter.write(operations, schema(meta), meta.getTableName(), meta.getIdColumnName(),
+                keyType, entities, chunkSize, operation,
+                entity -> EntityMapper.toMap(meta, entityType.cast(Objects.requireNonNull(entity, "batch entity")),
+                        operation != BatchWriter.Operation.INSERT, true, valueConverter),
+                id -> keyType.cast(FieldValueCodec.fromDatabaseValue(id, meta.getIdField(), valueConverter)));
     }
 
     @Override

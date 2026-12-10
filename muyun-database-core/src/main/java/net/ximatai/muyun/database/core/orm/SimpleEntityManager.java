@@ -25,6 +25,18 @@ public interface SimpleEntityManager {
 
     <T> int upsert(T entity);
 
+    default <T, ID> BatchWriteResult<ID> insertBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
+    default <T, ID> BatchWriteResult<ID> updateByIdBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
+    default <T, ID> BatchWriteResult<ID> upsertBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
     <T, ID> T findById(Class<T> entityClass, ID id);
 
     <T, ID> int deleteById(Class<T> entityClass, ID id);

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -93,6 +94,26 @@ public class RuntimeTableGateway {
             throw new OrmException(OrmException.Code.INVALID_ENTITY, "runtime table insert values must not be empty");
         }
         return operations.insertItem(schema, tableName, columns, primaryKeyColumnName());
+    }
+
+    public BatchWriteResult<Object> insertBatch(List<? extends Map<String, Object>> rows, int chunkSize) {
+        return writeBatch(rows, chunkSize, BatchWriter.Operation.INSERT);
+    }
+
+    public BatchWriteResult<Object> updateByIdBatch(List<? extends Map<String, Object>> rows, int chunkSize) {
+        return writeBatch(rows, chunkSize, BatchWriter.Operation.UPDATE);
+    }
+
+    public BatchWriteResult<Object> upsertBatch(List<? extends Map<String, Object>> rows, int chunkSize) {
+        return writeBatch(rows, chunkSize, BatchWriter.Operation.UPSERT);
+    }
+
+    private BatchWriteResult<Object> writeBatch(List<? extends Map<String, Object>> rows, int chunkSize,
+                                                BatchWriter.Operation operation) {
+        return BatchWriter.write(operations, schema, tableName, primaryKeyColumnName(), Object.class,
+                rows, chunkSize, operation,
+                row -> toColumnMap(Objects.requireNonNull(row, "batch row"), OrmException.Code.INVALID_ENTITY, true),
+                Function.identity());
     }
 
     public List<Map<String, Object>> query(Criteria criteria, PageRequest pageRequest, Sort... sorts) {
@@ -282,6 +303,11 @@ public class RuntimeTableGateway {
     }
 
     private Map<String, Object> toColumnMap(Map<String, Object> values, OrmException.Code conversionErrorCode) {
+        return toColumnMap(values, conversionErrorCode, false);
+    }
+
+    private Map<String, Object> toColumnMap(Map<String, Object> values, OrmException.Code conversionErrorCode,
+                                            boolean rejectAliases) {
         Map<String, Object> columns = new LinkedHashMap<>();
         if (values == null || values.isEmpty()) {
             return columns;
@@ -289,6 +315,9 @@ public class RuntimeTableGateway {
         values.forEach((field, value) -> {
             FieldMeta fieldMeta = resolveFieldMeta(field);
             String column = fieldMeta == null ? resolveColumn(field) : fieldMeta.getColumnName();
+            if (rejectAliases && columns.containsKey(column)) {
+                throw new OrmException(conversionErrorCode, "Multiple batch fields map to column: " + column);
+            }
             Object databaseValue;
             try {
                 databaseValue = fieldMeta == null
