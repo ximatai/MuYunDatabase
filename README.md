@@ -210,6 +210,8 @@ MuYun-Database 不提供关系映射 ORM 能力，包括 `1:N/N:N`、级联、�
 
 - 运行态字段元数据迁移：[`docs/RUNTIME_METADATA_MIGRATION.md`](docs/RUNTIME_METADATA_MIGRATION.md)
 - 项目路线图：[`docs/ROADMAP.md`](docs/ROADMAP.md)
+- [游标、批量查键和聚合报表](docs/SINGLE_TABLE_READS.md)
+- [定向结构发现与 Flyway 回填](docs/SCHEMA_PLANNING_AND_FLYWAY.md)
 - 版本变更：[`docs/CHANGELOG.md`](docs/CHANGELOG.md)
 - 发布流程：[`docs/RELEASE_PROCESS.md`](docs/RELEASE_PROCESS.md)
 - 测试架构：[`docs/TESTING_ARCHITECTURE.md`](docs/TESTING_ARCHITECTURE.md)

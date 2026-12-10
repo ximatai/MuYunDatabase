@@ -92,7 +92,7 @@ for (AggregateRow row : result.rows()) {
 }
 ```
 
-`aggregateResult` 是正式入口。旧的 `aggregate` Map 返回方法已标记废弃，只保留给迁移期调用方。当前聚合投影不提供 `HAVING`、排序或分页；需要这些能力时使用显式 SQL Object，直到统一查询 AST 提供相应节点。
+`aggregateResult` 是正式入口。旧的 `aggregate` Map 返回方法已标记废弃，只保留给迁移期调用方。可使用 `having`、`orderBy` 和 `top` 限定分组结果，或通过 `pageAggregate` 取得记录和组数。见[单表读取指南](SINGLE_TABLE_READS.md)。
 
 ## 4. 集合字段声明矩阵
 

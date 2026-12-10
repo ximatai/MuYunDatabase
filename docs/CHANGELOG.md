@@ -2,6 +2,11 @@
 
 本文档按版本记录面向使用者的功能、行为、兼容性和迁移说明。
 
+## 待发布
+
+- 静态实体和运行态表支持按游标续读、字段投影、分块查键与分组。单表聚合支持 HAVING、排序、Top N 和按组分页。使用 Java record pattern 解构 `AggregateQuery` 的代码需要适配新增组件。[读取契约及兼容说明](SINGLE_TABLE_READS.md)
+- 迁移按目标表和依赖发现元数据，共享缓存失效后会丢弃在途旧结果。新增 PostgreSQL 和 MySQL 的 Flyway 历史数据回填、预检及恢复样例。[升级指南](SCHEMA_PLANNING_AND_FLYWAY.md)
+
 ## 3.27.0
 
 ### 新增
