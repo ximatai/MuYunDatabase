@@ -1,5 +1,5 @@
 [versions]
-jdbi3 = "3.53.0"
+jdbi3 = "3.55.0"
 junit = "6.1.1"
 testcontainers = "1.21.4"
 
