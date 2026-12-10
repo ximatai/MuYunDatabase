@@ -18,14 +18,17 @@ import net.ximatai.muyun.database.core.exception.ConstraintViolationClassifier;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.orm.BatchWriteResult;
 import net.ximatai.muyun.database.core.orm.Criteria;
+import net.ximatai.muyun.database.core.orm.DefaultSimpleEntityManager;
+import net.ximatai.muyun.database.core.orm.EntityMetaResolver;
 import net.ximatai.muyun.database.core.orm.MigrationOptions;
 import net.ximatai.muyun.database.core.orm.MigrationChange;
 import net.ximatai.muyun.database.core.orm.MigrationResult;
 import net.ximatai.muyun.database.core.orm.OrmException;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.RuntimeTableGateway;
-import net.ximatai.muyun.database.core.orm.TableMeta;
 import net.ximatai.muyun.database.core.orm.SchemaManager;
+import net.ximatai.muyun.database.core.orm.Sort;
+import net.ximatai.muyun.database.core.orm.TableMeta;
 import net.ximatai.muyun.database.jdbi.JdbiDatabaseOperations;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
 import org.jdbi.v3.core.Jdbi;
@@ -80,6 +83,52 @@ public class MuYunDatabasePostgresTest extends MuYunDatabaseUsageExamplesTestBas
     @Override
     Class<?> getEntityClass() {
         return TestEntityForPG.class;
+    }
+
+    @Test
+    void singleTableSeekRejectsOrdinaryInheritance() {
+        db.execute("create table read_contract_inheritance_parent (id integer primary key, label text)");
+        db.execute("insert into read_contract_inheritance_parent values (1, 'same')");
+        var gateway = RuntimeTableGateway.of(db, new EntityMetaResolver().resolve(InheritanceParent.class).asTableMeta());
+        var beforeInheritance = gateway.seek(Criteria.of(), 1, null, Sort.asc("label")).nextCursor();
+        db.execute("create table read_contract_inherited () inherits (read_contract_inheritance_parent)");
+        db.execute("insert into read_contract_inherited values (1, 'same')");
+
+        var manager = new DefaultSimpleEntityManager(db);
+        assertEquals(2, manager.count(InheritanceParent.class, Criteria.of()));
+        var failure = assertThrows(OrmException.class, () -> manager.seek(
+                InheritanceParent.class, Criteria.of(), 1, null, Sort.asc("label")));
+        assertEquals(OrmException.Code.INVALID_MAPPING, failure.getCode());
+        assertTrue(failure.getMessage().contains("PostgreSQL INHERITS parent table"));
+        assertThrows(OrmException.class, () -> gateway.seekFields(
+                List.of("label"), Criteria.of().eq("id", 99), 1, beforeInheritance, Sort.asc("label")));
+    }
+
+    @Table(name = "read_contract_inheritance_parent")
+    static class InheritanceParent {
+        @Id Integer id;
+        @net.ximatai.muyun.database.core.annotation.Column String label;
+    }
+
+    @Test
+    void singleTableSeekResumesAcrossDeclarativePartitions() {
+        db.execute("create table read_contract_partitioned (id integer primary key, label text) partition by range (id)");
+        db.execute("create table read_contract_partition_one partition of read_contract_partitioned for values from (0) to (10)");
+        db.execute("create table read_contract_partition_two partition of read_contract_partitioned for values from (10) to (20)");
+        db.execute("insert into read_contract_partitioned values (1, 'same'), (11, 'same')");
+        var gateway = RuntimeTableGateway.of(db, TableMeta.builder("read_contract_partitioned")
+                .id("id", "id", ColumnType.INT, Integer.class)
+                .field("label", "label", ColumnType.TEXT, String.class)
+                .build());
+
+        var first = gateway.seekFields(List.of("label"), Criteria.of(), 1, null, Sort.asc("label"));
+        assertEquals(List.of(Map.of("label", "same")), first.records());
+        assertEquals(List.of("same", 1), first.nextCursor().values());
+        assertTrue(first.hasMore());
+        var second = gateway.seekFields(List.of("label"), Criteria.of(), 1, first.nextCursor(), Sort.asc("label"));
+        assertEquals(List.of(Map.of("label", "same")), second.records());
+        assertEquals(List.of("same", 11), second.nextCursor().values());
+        assertFalse(second.hasMore());
     }
 
     @Test
