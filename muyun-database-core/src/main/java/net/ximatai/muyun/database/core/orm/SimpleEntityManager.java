@@ -1,5 +1,6 @@
 package net.ximatai.muyun.database.core.orm;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -23,6 +24,18 @@ public interface SimpleEntityManager {
     <T> int update(T entity, Map<String, Object> conditions);
 
     <T> int upsert(T entity);
+
+    default <T, ID> BatchWriteResult<ID> insertBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
+    default <T, ID> BatchWriteResult<ID> updateByIdBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
+    default <T, ID> BatchWriteResult<ID> upsertBatch(Class<T> entityType, List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
 
     <T, ID> T findById(Class<T> entityClass, ID id);
 
@@ -67,6 +80,52 @@ public interface SimpleEntityManager {
     }
 
     <T> long count(Class<T> entityClass, Criteria criteria);
+
+    default <T> List<Map<String, Object>> queryFields(Class<T> entityClass, List<String> fields,
+                                                      Criteria criteria, PageRequest page, Sort... sorts) {
+        throw new UnsupportedOperationException("Field projection is not supported");
+    }
+
+    default <T> CursorPage<T> seek(Class<T> entityClass, Criteria criteria, int limit,
+                                   SeekCursor after, Sort... sorts) {
+        throw new UnsupportedOperationException("Seek is not supported");
+    }
+
+    default <T> CursorPage<Map<String, Object>> seekFields(Class<T> entityClass, List<String> fields,
+                                                           Criteria criteria, int limit, SeekCursor after, Sort... sorts) {
+        throw new UnsupportedOperationException("Field projection with seek is not supported");
+    }
+
+    default <T, K> Map<K, T> findByKeys(Class<T> entityClass, String keyField, Collection<K> keys,
+                                       Criteria criteria, int chunkSize) {
+        throw new UnsupportedOperationException("Batch lookup is not supported");
+    }
+
+    default <T, K> Map<K, Map<String, Object>> findFieldsByKeys(Class<T> entityClass, String keyField,
+                                                              Collection<K> keys, List<String> fields,
+                                                              Criteria criteria, int chunkSize) {
+        throw new UnsupportedOperationException("Batch field lookup is not supported");
+    }
+
+    default <T, K> Map<K, List<T>> groupByKeys(Class<T> entityClass, String keyField, Collection<K> keys,
+                                              Criteria criteria, int chunkSize) {
+        throw new UnsupportedOperationException("Batch grouping is not supported");
+    }
+
+    default <T, K> Map<K, List<Map<String, Object>>> groupFieldsByKeys(Class<T> entityClass, String keyField,
+                                                                     Collection<K> keys, List<String> fields,
+                                                                     Criteria criteria, int chunkSize) {
+        throw new UnsupportedOperationException("Batch field grouping is not supported");
+    }
+
+    default <T> AggregateResult aggregateResult(Class<T> entityClass, Criteria criteria, AggregateQuery query) {
+        throw new UnsupportedOperationException("Aggregation is not supported");
+    }
+
+    default <T> PageResult<AggregateRow> pageAggregate(Class<T> entityClass, Criteria criteria,
+                                                       AggregateQuery query, PageRequest page) {
+        throw new UnsupportedOperationException("Aggregate pagination is not supported");
+    }
 
     <T, ID> boolean exists(Class<T> entityClass, ID id);
 }

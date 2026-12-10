@@ -11,6 +11,7 @@ java {
 }
 
 tasks.test {
+    inputs.property("mysqlImage", providers.environmentVariable("MUYUN_TEST_MYSQL_IMAGE").orElse(""))
     useJUnitPlatform()
 }
 

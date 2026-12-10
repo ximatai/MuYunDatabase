@@ -21,11 +21,11 @@ MuYun-Database 是一个基于 `Jdbi` 的轻量数据库工具库，面向 Java 
 
 ### 1. 加依赖
 
-使用 `3.27.0` starter 时，请将应用的依赖管理对齐到 Spring Boot `4.2.0` BOM，由该 BOM 统一管理 Spring Framework `7.1.0`。
+使用 `3.27.1` starter 时，请将应用的依赖管理对齐到 Spring Boot `4.2.0` BOM，由该 BOM 统一管理 Spring Framework `7.1.0`。
 
 ```groovy
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-spring-boot-starter:3.27.0")
+    implementation("net.ximatai.muyun.database:muyun-database-spring-boot-starter:3.27.1")
 }
 ```
 
@@ -149,7 +149,7 @@ class UserService {
 
 ```groovy
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-jdbi:3.27.0")
+    implementation("net.ximatai.muyun.database:muyun-database-jdbi:3.27.1")
 }
 ```
 
@@ -168,7 +168,7 @@ UserEntity loaded = orm.findById(UserEntity.class, user.id);
 
 ```groovy
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-quarkus:3.27.0")
+    implementation("net.ximatai.muyun.database:muyun-database-quarkus:3.27.1")
 }
 ```
 
@@ -210,6 +210,9 @@ MuYun-Database 不提供关系映射 ORM 能力，包括 `1:N/N:N`、级联、�
 
 - 运行态字段元数据迁移：[`docs/RUNTIME_METADATA_MIGRATION.md`](docs/RUNTIME_METADATA_MIGRATION.md)
 - 项目路线图：[`docs/ROADMAP.md`](docs/ROADMAP.md)
+- [Repository 批量写入与事务边界](docs/BATCH_WRITES.md)
+- [游标、批量查键和聚合报表](docs/SINGLE_TABLE_READS.md)
+- [定向结构发现与 Flyway 回填](docs/SCHEMA_PLANNING_AND_FLYWAY.md)
 - 版本变更：[`docs/CHANGELOG.md`](docs/CHANGELOG.md)
 - 发布流程：[`docs/RELEASE_PROCESS.md`](docs/RELEASE_PROCESS.md)
 - 测试架构：[`docs/TESTING_ARCHITECTURE.md`](docs/TESTING_ARCHITECTURE.md)
@@ -221,7 +224,7 @@ MuYun-Database 不提供关系映射 ORM 能力，包括 `1:N/N:N`、级联、�
 
 ## 版本与模块
 
-- 当前版本 `3.27.0` 兼容 Java 21 及以上
+- 当前版本 `3.27.1` 兼容 Java 21 及以上
 - `1.26.+` 兼容 Java 8，位于 `jdbi-jdk8` 分支
 - 具体发布版本以仓库 release / Maven Central 为准
 

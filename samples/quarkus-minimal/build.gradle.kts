@@ -15,7 +15,7 @@ version = "0.0.1-SNAPSHOT"
 
 allprojects {
     group = "net.ximatai.muyun.database"
-    version = "3.27.0"
+    version = "3.27.1"
 }
 
 java {

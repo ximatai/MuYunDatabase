@@ -24,29 +24,9 @@
 
 ## 需求清单
 
-### [P0][待评估] 1. `EntityDao.count` 走直接计数路径
+### [P0][已完成] 1–2. 直接计数与存在性检查
 
-- 问题：仓库代理层 `count(criteria)` 当前通过 `pageQuery(...).getTotal()` 间接实现。
-- 目标：代理分发直接走计数 SQL 路径，避免额外分页查询链路。
-- 影响面：
-1. `muyun-database-spring-boot-starter` 仓库方法分发逻辑。
-2. `count` 相关双库回归与性能基线。
-- 验收：
-1. `count` 不触发 `SELECT *`。
-2. MySQL/PostgreSQL 返回一致。
-3. 对外方法签名与语义保持兼容。
-
-### [P0][待评估] 2. `existsById` 提供高效存在性判定
-
-- 问题：当前仓库代理使用 `findById != null` 推导存在性。
-- 目标：新增专用存在性 SQL 路径（例如 `SELECT 1 ... LIMIT 1`）。
-- 影响面：
-1. `EntityDao.existsById` 分发逻辑。
-2. 主键类型兼容（STRING/LONG/INTEGER/UUID）。
-- 验收：
-1. `existsById` 不依赖实体映射。
-2. 返回语义与当前一致。
-3. MySQL/PostgreSQL 一致。
+`EntityDao.count` 直接计数，`existsById` 使用存在性查询。两者均由[公共 Repository 代理](../muyun-database-jdbi/src/main/java/net/ximatai/muyun/database/jdbi/repository/RepositoryProxyFactory.java)分派到实体管理器。
 
 ### [P1][待评估] 3. Jdbi SQL 注解的安全与用法约束强化
 

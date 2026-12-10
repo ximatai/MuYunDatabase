@@ -1,6 +1,9 @@
 package net.ximatai.muyun.database.core.orm.sql;
 
+import net.ximatai.muyun.database.core.metadata.DBTable;
+
 import java.util.List;
+import java.util.Objects;
 
 public interface MigrationSqlDialect {
 
@@ -40,6 +43,11 @@ public interface MigrationSqlDialect {
             throw new IllegalArgumentException("partial indexes are not supported by this database dialect");
         }
         return createIndex(schemaDotTable, indexName, columns, unique);
+    }
+
+    default boolean sameIndexPredicate(String actual, String expected, DBTable table) {
+        return Objects.equals(actual == null || actual.isBlank() ? null : actual,
+                expected == null || expected.isBlank() ? null : expected);
     }
 
     default String addConstraint(String schemaDotTable, String constraintName, String definition) {

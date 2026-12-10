@@ -1,10 +1,13 @@
 package net.ximatai.muyun.database.jdbi;
 
 import net.ximatai.muyun.database.core.IMetaDataLoader;
+import net.ximatai.muyun.database.core.builder.TableBase;
+import net.ximatai.muyun.database.core.builder.TableWrapper;
 import net.ximatai.muyun.database.core.exception.MuYunDatabaseException;
 import net.ximatai.muyun.database.core.metadata.*;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.config.JdbiConfig;
 import net.ximatai.muyun.database.core.builder.ForeignKeyAction;
 import net.ximatai.muyun.database.core.builder.IndexSortDirection;
 
@@ -13,6 +16,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -24,9 +28,28 @@ import static net.ximatai.muyun.database.core.exception.MuYunDatabaseException.T
  */
 public class JdbiMetaDataLoader implements IMetaDataLoader {
 
-    private DBInfo info;
+    // Replacing a generation makes any metadata still being read for it unreachable.
+    private static final class CacheGeneration {
+        private final AtomicReference<DBInfo> snapshot = new AtomicReference<>();
+    }
+
+    private record MetadataRead(DBInfo info, boolean cacheable) {}
+
+    private record TransactionSnapshot(CacheGeneration generation, DBInfo info) {}
+
+    public static final class TransactionMetadata implements JdbiConfig<TransactionMetadata> {
+        private final Map<JdbiMetaDataLoader, TransactionSnapshot> snapshots = new IdentityHashMap<>();
+
+        @Override
+        public TransactionMetadata createCopy() {
+            return new TransactionMetadata();
+        }
+    }
+
+    private final AtomicReference<CacheGeneration> cache = new AtomicReference<>(new CacheGeneration());
     private final Jdbi jdbi;
     private final Handle discoveryHandle;
+    private final boolean shared;
 
     public Jdbi getJdbi() {
         return jdbi;
@@ -36,12 +59,13 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
      * 构造函数；数据库元信息按需加载。
      */
     public JdbiMetaDataLoader(Jdbi jdbi) {
-        this(jdbi, null);
+        this(jdbi, null, true);
     }
 
-    private JdbiMetaDataLoader(Jdbi jdbi, Handle discoveryHandle) {
+    private JdbiMetaDataLoader(Jdbi jdbi, Handle discoveryHandle, boolean shared) {
         this.jdbi = Objects.requireNonNull(jdbi);
         this.discoveryHandle = discoveryHandle;
+        this.shared = shared;
     }
 
     /**
@@ -63,8 +87,116 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
     public <R> R withFreshDBInfo(Handle handle, Function<DBInfo, R> callback) {
         Objects.requireNonNull(handle, "handle must not be null");
         Objects.requireNonNull(callback, "callback must not be null");
-        JdbiMetaDataLoader isolated = new JdbiMetaDataLoader(jdbi, handle);
+        JdbiMetaDataLoader isolated = new JdbiMetaDataLoader(jdbi, handle, false);
         return callback.apply(isolated.getDBInfo());
+    }
+
+    /**
+     * Loads the target and the declared inheritance parents using this handle.
+     * Foreign-key metadata comes from the target's imported keys.
+     */
+    public <R> R withFreshTableInfo(Handle handle, String schema, TableWrapper table, Function<DBInfo, R> callback) {
+        Objects.requireNonNull(handle, "handle must not be null");
+        Objects.requireNonNull(callback, "callback must not be null");
+        JdbiMetaDataLoader isolated = new JdbiMetaDataLoader(jdbi, handle, false);
+        return callback.apply(isolated.loadTableInfo(schema, table));
+    }
+
+    private DBInfo loadTableInfo(String schema, TableWrapper table) {
+        return withHandle(handle -> {
+            try {
+                Connection connection = handle.getConnection();
+                DatabaseMetaData metadata = connection.getMetaData();
+                DBInfo discovered = new DBInfo(metadata.getDatabaseProductName()).setName(connection.getCatalog());
+                String product = discovered.getTypeName().toLowerCase(Locale.ROOT);
+                if (schema == null || schema.isBlank()) {
+                    return discovered; // The planner reports the invalid schema.
+                }
+                Map<String, Set<String>> tables = new LinkedHashMap<>();
+                tables.put(schema, new LinkedHashSet<>(Collections.singletonList(table.getName())));
+                for (TableBase parent : table.getInherits()) {
+                    String parentSchema = parent.getSchema() == null || parent.getSchema().isBlank()
+                            ? schema
+                            : parent.getSchema();
+                    tables.computeIfAbsent(parentSchema, ignored -> new LinkedHashSet<>()).add(parent.getName());
+                }
+                for (var entry : tables.entrySet()) {
+                    String name = entry.getKey();
+                    if (!schemaExists(handle, metadata, product, name)) {
+                        continue;
+                    }
+                    DBSchema dbSchema = new DBSchema(name);
+                    discovered.addSchema(dbSchema);
+                    for (String tableName : entry.getValue()) {
+                        loadTable(handle, metadata, product, name, tableName).ifPresent(dbSchema::addTable);
+                    }
+                }
+                return discovered;
+            } catch (Exception e) {
+                throw new MuYunDatabaseException(e.getMessage(), READ_METADATA_ERROR, e);
+            }
+        });
+    }
+
+    private boolean schemaExists(Handle handle, DatabaseMetaData metadata, String product, String schema)
+            throws SQLException {
+        String sql = switch (product) {
+            case "mysql" -> "select 1 from information_schema.SCHEMATA where SCHEMA_NAME = :schema";
+            case "postgresql" -> "select 1 from pg_catalog.pg_namespace where nspname = :schema";
+            default -> null;
+        };
+        if (sql != null) {
+            return handle.createQuery(sql).bind("schema", schema).mapTo(int.class).findFirst().isPresent();
+        }
+        try (ResultSet rows = metadata.getSchemas(null, literalPattern(metadata, schema))) {
+            while (rows.next()) {
+                if (schema.equals(rows.getString("TABLE_SCHEM"))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private Optional<DBTable> loadTable(Handle handle, DatabaseMetaData metadata, String product,
+                                        String schema, String table) throws SQLException {
+        if (table == null) {
+            return Optional.empty();
+        }
+        String sql = switch (product) {
+            case "mysql" -> """
+                    select TABLE_COMMENT
+                    from information_schema.TABLES
+                    where TABLE_SCHEMA = :schema and TABLE_NAME = :table and TABLE_TYPE = 'BASE TABLE'
+                    """;
+            case "postgresql" -> """
+                    select pg_catalog.obj_description(tbl.oid, 'pg_class')
+                    from pg_catalog.pg_class tbl
+                    join pg_catalog.pg_namespace ns on ns.oid = tbl.relnamespace
+                    where ns.nspname = :schema and tbl.relname = :table and tbl.relkind in ('r', 'p')
+                    """;
+            default -> null;
+        };
+        if (sql != null) {
+            return handle.createQuery(sql)
+                    .bind("schema", schema)
+                    .bind("table", table)
+                    .map((rs, ctx) -> new DBTable(this).setSchema(schema).setName(table).setDescription(rs.getString(1)))
+                    .findFirst();
+        }
+
+        // Compatibility databases may expose PostgreSQL-like catalogs without
+        // implementing functions such as obj_description.
+        try (ResultSet rows = metadata.getTables(null, literalPattern(metadata, schema),
+                literalPattern(metadata, table), new String[]{"TABLE"})) {
+            while (rows.next()) {
+                if (schema.equals(rows.getString("TABLE_SCHEM")) && table.equals(rows.getString("TABLE_NAME"))) {
+                    return Optional.of(new DBTable(this).setSchema(schema).setName(table)
+                            .setDescription(rows.getString("REMARKS")));
+                }
+            }
+            return Optional.empty();
+        }
     }
 
     /** Resolves the database default without populating the shared schema cache. */
@@ -99,85 +231,145 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
      * 初始化数据库信息
      * 加载数据库类型、模式、表结构等元数据
      */
-    private void initInfo() {
-        info = withHandle(handle -> {
-            Connection connection = handle.getConnection();
-            try {
-                DatabaseMetaData metaData = connection.getMetaData();
+    private DBInfo loadDBInfo(Handle handle) {
+        Connection connection = handle.getConnection();
+        try {
+            DatabaseMetaData metaData = connection.getMetaData();
 
-                // 创建数据库信息对象
-                DBInfo info = new DBInfo(metaData.getDatabaseProductName());
-                String databaseName = connection.getCatalog();
-                info.setName(databaseName);
+            // 创建数据库信息对象
+            DBInfo info = new DBInfo(metaData.getDatabaseProductName());
+            String databaseName = connection.getCatalog();
+            info.setName(databaseName);
 
-                // 加载模式信息（MySQL和PostgreSQL处理方式不同）
-                if (info.getDatabaseType().equals(DBInfo.Type.MYSQL)) {
-                    // MySQL：通过show databases获取数据库列表
-                    handle.createQuery("show databases;")
-                            .mapTo(String.class)  // 直接将第一列映射为 String，忽略列名
-                            .list()               // 立即执行查询并关闭资源，返回 List<String>
-                            .forEach(dbName -> info.addSchema(new DBSchema(dbName)));
-                } else {
-                    // PostgreSQL：通过JDBC元数据获取模式列表
-                    try (ResultSet schemasRs = metaData.getSchemas()) {
-                        boolean flag = false;
-                        while (schemasRs.next()) {
-                            flag = true;
-                            info.addSchema(new DBSchema(schemasRs.getString("TABLE_SCHEM")));
-                        }
+            // 加载模式信息（MySQL和PostgreSQL处理方式不同）
+            if (info.getDatabaseType().equals(DBInfo.Type.MYSQL)) {
+                // MySQL：通过show databases获取数据库列表
+                handle.createQuery("show databases;")
+                        .mapTo(String.class)  // 直接将第一列映射为 String，忽略列名
+                        .list()               // 立即执行查询并关闭资源，返回 List<String>
+                        .forEach(dbName -> info.addSchema(new DBSchema(dbName)));
+            } else {
+                // PostgreSQL：通过JDBC元数据获取模式列表
+                try (ResultSet schemasRs = metaData.getSchemas()) {
+                    boolean flag = false;
+                    while (schemasRs.next()) {
+                        flag = true;
+                        info.addSchema(new DBSchema(schemasRs.getString("TABLE_SCHEM")));
+                    }
 
-                        // 如果没有模式，使用数据库名作为默认模式
-                        if (!flag) {
-                            info.addSchema(new DBSchema(databaseName));
-                        }
+                    // 如果没有模式，使用数据库名作为默认模式
+                    if (!flag) {
+                        info.addSchema(new DBSchema(databaseName));
                     }
                 }
-
-                // 加载每个模式下的表信息
-                for (DBSchema schema : info.getSchemas()) {
-                    String catalog = null;
-                    String schemaPattern = null;
-                    Map<String, String> tableComments = Map.of();
-
-                    // 根据不同数据库类型设置参数
-                    if (info.getDatabaseType().equals(DBInfo.Type.MYSQL)) {
-                        catalog = schema.getName();
-                        tableComments = loadMySqlTableComments(handle, schema.getName());
-                    } else {
-                        schemaPattern = schema.getName();
-                    }
-
-                    // 获取表列表
-                    try (ResultSet tablesRs = metaData.getTables(catalog, schemaPattern, "%", new String[]{"TABLE"})) {
-                        while (tablesRs.next()) {
-                            String tableName = tablesRs.getString("TABLE_NAME");
-                            String schemaName = schema.getName();
-                            DBTable table = new DBTable(this)
-                                    .setName(tableName)
-                                    .setSchema(schemaName)
-                                    .setDescription(tableComments.getOrDefault(tableName, tablesRs.getString("REMARKS")));
-                            info.getSchema(schemaName).addTable(table);
-                        }
-                    }
-                }
-
-                return info;
-            } catch (Exception e) {
-                throw new MuYunDatabaseException(e.getMessage(), READ_METADATA_ERROR, e);
             }
-        });
+
+            // 加载每个模式下的表信息
+            for (DBSchema schema : info.getSchemas()) {
+                String catalog = null;
+                String schemaPattern = null;
+                Map<String, String> tableComments = Map.of();
+
+                // 根据不同数据库类型设置参数
+                if (info.getDatabaseType().equals(DBInfo.Type.MYSQL)) {
+                    catalog = schema.getName();
+                    tableComments = loadMySqlTableComments(handle, schema.getName());
+                } else {
+                    schemaPattern = schema.getName();
+                }
+
+                // 获取表列表
+                try (ResultSet tablesRs = metaData.getTables(catalog, schemaPattern, "%", new String[]{"TABLE"})) {
+                    while (tablesRs.next()) {
+                        String tableName = tablesRs.getString("TABLE_NAME");
+                        String schemaName = schema.getName();
+                        DBTable table = new DBTable(this)
+                                .setName(tableName)
+                                .setSchema(schemaName)
+                                .setDescription(tableComments.getOrDefault(tableName, tablesRs.getString("REMARKS")));
+                        info.getSchema(schemaName).addTable(table);
+                    }
+                }
+            }
+
+            return info;
+        } catch (Exception e) {
+            throw new MuYunDatabaseException(e.getMessage(), READ_METADATA_ERROR, e);
+        }
     }
 
     @Override
     public DBInfo getDBInfo() {
-        if (info == null) {
-            initInfo();
+        if (!shared) {
+            return withHandle(this::loadDBInfo);
         }
-        return info;
+        for (;;) {
+            CacheGeneration generation = cache.get();
+            DBInfo snapshot = generation.snapshot.get();
+            if (snapshot != null && !hasTransactionContext()) {
+                return snapshot;
+            }
+
+            MetadataRead read = withHandle(handle -> {
+                if (isTransactional(handle)) {
+                    return new MetadataRead(transactionInfo(handle), false);
+                }
+                return new MetadataRead(snapshot == null ? loadDBInfo(handle) : snapshot, true);
+            });
+            if (!read.cacheable()) {
+                return read.info();
+            }
+
+            DBInfo previous = generation.snapshot.compareAndExchange(null, read.info());
+            if (cache.get() == generation) {
+                return previous == null ? read.info() : previous;
+            }
+        }
     }
 
-    public void resetInfo(){
-        info = null;
+    private DBInfo transactionInfo(Handle handle) {
+        var snapshots = handle.getConfig(TransactionMetadata.class).snapshots;
+        for (;;) {
+            CacheGeneration generation = cache.get();
+            TransactionSnapshot snapshot = snapshots.get(this);
+            if (snapshot != null && snapshot.generation() == generation) {
+                return snapshot.info();
+            }
+
+            // Its lazy tables can use the caller's current Jdbi scope, or
+            // another handle on the same framework-managed connection.
+            DBInfo loaded = new JdbiMetaDataLoader(jdbi, null, false).loadDBInfo(handle);
+            if (cache.get() == generation) {
+                if (snapshots.isEmpty() && handle.isInTransaction()) {
+                    handle.afterCommit(snapshots::clear).afterRollback(snapshots::clear);
+                }
+                snapshots.put(this, new TransactionSnapshot(generation, loaded));
+                return loaded;
+            }
+        }
+    }
+
+    @Override
+    public void resetInfo() {
+        cache.set(new CacheGeneration());
+    }
+
+    @Override
+    public <R> R withTableMetadataCache(boolean cached, Function<Boolean, R> callback) {
+        if (!shared || (cached && !hasTransactionContext())) {
+            return callback.apply(true);
+        }
+        // Hold the Jdbi scope across both the cache decision and the JDBC read.
+        return withHandle(handle -> callback.apply(!isTransactional(handle)));
+    }
+
+    private boolean hasTransactionContext() {
+        return jdbi.getHandleScope().get() != null
+                || jdbi.getConfig(JdbiWrites.ExternalTransaction.class).isActive();
+    }
+
+    private static boolean isTransactional(Handle handle) {
+        return handle.getConfig(JdbiWrites.ExternalTransaction.class).isActive() || handle.isInTransaction();
     }
 
     private Map<String, String> loadMySqlTableComments(Handle handle, String schema) {
@@ -462,7 +654,7 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
                         : Map.of();
 
                 // 获取列基本信息
-                try (ResultSet rs = metaData.getColumns(catalog, schemaPattern, table, null)) {
+                try (ResultSet rs = metaData.getColumns(catalog, literalPattern(metaData, schemaPattern), literalPattern(metaData, table), null)) {
                     while (rs.next()) {
                         DBColumn column = new DBColumn();
                         column.setName(rs.getString("COLUMN_NAME"));
@@ -507,6 +699,16 @@ public class JdbiMetaDataLoader implements IMetaDataLoader {
         });
 
         return columnMap;
+    }
+
+    private static String literalPattern(DatabaseMetaData metaData, String name) throws SQLException {
+        if (name == null) {
+            return null;
+        }
+        String escape = metaData.getSearchStringEscape();
+        return name.replace(escape, escape + escape)
+                .replace("_", escape + "_")
+                .replace("%", escape + "%");
     }
 
     private Map<String, String> loadMySqlColumnComments(Handle handle, String schema, String table) {

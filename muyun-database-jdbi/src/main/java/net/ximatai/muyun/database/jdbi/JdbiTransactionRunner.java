@@ -25,9 +25,17 @@ public class JdbiTransactionRunner<K> {
     }
 
     public <R> R inTransaction(Function<TxContext<K>, R> callback) {
-        Objects.requireNonNull(callback);
+        return run(callback, false);
+    }
 
-        return jdbi.inTransaction(handle -> {
+    /** The entire callback may be replayed after rollback. Keep its effects inside the transaction. */
+    public <R> R inRetryingTransaction(Function<TxContext<K>, R> callback) {
+        return run(callback, true);
+    }
+
+    private <R> R run(Function<TxContext<K>, R> callback, boolean replayable) {
+        Objects.requireNonNull(callback);
+        return JdbiWrites.execute(jdbi, true, replayable, handle -> {
             HandleDatabaseOperations<K> ops = new HandleDatabaseOperations<>(handle, metaDataLoader, pkType, pkName);
             SimpleEntityManager orm = new DefaultSimpleEntityManager(ops);
             TxContext<K> context = new TxContext<>(handle, ops, orm);

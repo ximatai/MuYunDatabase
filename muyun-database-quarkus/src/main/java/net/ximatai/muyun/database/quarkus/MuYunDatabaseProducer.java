@@ -1,11 +1,12 @@
 package net.ximatai.muyun.database.quarkus;
 
-import io.quarkus.arc.DefaultBean;
 import io.agroal.api.AgroalDataSource;
+import io.quarkus.arc.DefaultBean;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
+import jakarta.transaction.TransactionSynchronizationRegistry;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.orm.DatabaseValueConverter;
 import net.ximatai.muyun.database.core.orm.DefaultSimpleEntityManager;
@@ -14,9 +15,12 @@ import net.ximatai.muyun.database.core.orm.MigrationOptions;
 import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
 import net.ximatai.muyun.database.jdbi.JdbiMetaDataLoader;
 import net.ximatai.muyun.database.jdbi.JdbiRecommendedPlugins;
+import net.ximatai.muyun.database.jdbi.JdbiWrites;
 import org.eclipse.microprofile.config.Config;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.postgres.PostgresPlugin;
+
+import java.sql.SQLException;
 
 @ApplicationScoped
 public class MuYunDatabaseProducer {
@@ -33,8 +37,20 @@ public class MuYunDatabaseProducer {
     @DefaultBean
     Jdbi jdbi(AgroalDataSource dataSource,
               MuYunDatabaseConfig config,
+              TransactionSynchronizationRegistry transactionRegistry,
               @Any Instance<MuYunJdbiConfigurer> configurers) {
         Jdbi jdbi = Jdbi.create(dataSource);
+        var transactionIntegration = dataSource.getConfiguration().connectionPoolConfiguration().transactionIntegration();
+        JdbiWrites.detectExternalTransaction(jdbi, () -> {
+            if (transactionRegistry.getTransactionKey() == null) {
+                return false;
+            }
+            try {
+                return transactionIntegration.getTransactionAware() != null;
+            } catch (SQLException ex) {
+                throw new IllegalStateException("Cannot determine the Agroal transaction for this data source", ex);
+            }
+        });
         if (config.isInstallCommonPlugins()) {
             JdbiRecommendedPlugins.installCommon(jdbi);
         }

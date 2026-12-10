@@ -34,6 +34,21 @@ public class DefaultCrudRepository<T, ID> implements CrudRepository<T, ID> {
     }
 
     @Override
+    public BatchWriteResult<ID> insertBatch(List<? extends T> entities, int chunkSize) {
+        return entityManager.insertBatch(entityClass, entities, chunkSize);
+    }
+
+    @Override
+    public BatchWriteResult<ID> updateByIdBatch(List<? extends T> entities, int chunkSize) {
+        return entityManager.updateByIdBatch(entityClass, entities, chunkSize);
+    }
+
+    @Override
+    public BatchWriteResult<ID> upsertBatch(List<? extends T> entities, int chunkSize) {
+        return entityManager.upsertBatch(entityClass, entities, chunkSize);
+    }
+
+    @Override
     public int deleteById(ID id) {
         return entityManager.deleteById(entityClass, id);
     }

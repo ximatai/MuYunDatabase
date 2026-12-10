@@ -14,6 +14,18 @@ public interface CrudRepository<T, ID> {
 
     int upsert(T entity);
 
+    default BatchWriteResult<ID> insertBatch(List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
+    default BatchWriteResult<ID> updateByIdBatch(List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
+    default BatchWriteResult<ID> upsertBatch(List<? extends T> entities, int chunkSize) {
+        throw new UnsupportedOperationException("Mapped batch writes are not supported");
+    }
+
     int deleteById(ID id);
 
     T findById(ID id);

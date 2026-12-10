@@ -2,6 +2,7 @@ package net.ximatai.muyun.database.core;
 
 import net.ximatai.muyun.database.core.exception.MuYunDatabaseException;
 import net.ximatai.muyun.database.core.exception.TableNotFound;
+import net.ximatai.muyun.database.core.builder.TableWrapper;
 import net.ximatai.muyun.database.core.builder.sql.SchemaBuildRules;
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.metadata.DBTable;
@@ -9,6 +10,7 @@ import net.ximatai.muyun.database.core.sql.SqlPlanBuilder;
 
 import java.sql.Array;
 import java.util.*;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -38,6 +40,18 @@ public interface IDatabaseOperations<K> {
      */
     default <R> R withFreshDBInfo(Function<DBInfo, R> callback) {
         return getMetaDataLoader().withFreshDBInfo(callback);
+    }
+
+    /**
+     * Discovers the target table and dependencies read by schema planning. The
+     * callback receives the resolved schema and a snapshot scoped to this
+     * invocation. Providers may fall back to full discovery.
+     */
+    default <R> R withFreshTableInfo(TableWrapper table, BiFunction<String, DBInfo, R> callback) {
+        return withFreshDBInfo(info -> {
+            String schema = table.getSchema();
+            return callback.apply(schema == null || schema.isBlank() ? getDefaultSchemaName() : schema, info);
+        });
     }
 
     /**
@@ -171,6 +185,22 @@ public interface IDatabaseOperations<K> {
                 .map(params::get)
                 .filter(Objects::nonNull)
                 .findFirst();
+    }
+
+    /**
+     * Runs a complete mapped batch on a single transaction-bound operations instance.
+     * Implementations must join an existing transaction or own a new transaction.
+     */
+    default <R> R inWriteBatch(java.util.function.Function<IDatabaseOperations<K>, R> callback) {
+        throw new UnsupportedOperationException("Transactional writes are not supported by this IDatabaseOperations implementation");
+    }
+
+    default <ID> PreparedBatchResult<ID> executeWriteBatch(String sql, List<Map<String, Object>> params,
+                                                          String generatedKeyColumn, Class<ID> keyType) {
+        throw new UnsupportedOperationException("Prepared batch writes are not supported by this IDatabaseOperations implementation");
+    }
+
+    record PreparedBatchResult<ID>(int[] counts, List<ID> generatedKeys) {
     }
 
     /**

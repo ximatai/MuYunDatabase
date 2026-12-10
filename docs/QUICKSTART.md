@@ -21,7 +21,7 @@
 
 ```groovy
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-jdbi:3.27.0")
+    implementation("net.ximatai.muyun.database:muyun-database-jdbi:3.27.1")
 }
 ```
 
@@ -29,7 +29,7 @@ dependencies {
 <dependency>
   <groupId>net.ximatai.muyun.database</groupId>
   <artifactId>muyun-database-jdbi</artifactId>
-  <version>3.27.0</version>
+  <version>3.27.1</version>
 </dependency>
 ```
 
@@ -255,11 +255,11 @@ orm.ensureTable(UserEntity.class, MigrationOptions.dryRunStrict());
 
 ### 2.1 依赖
 
-使用 `3.27.0` starter 时，请将应用的依赖管理对齐到 Spring Boot `4.2.0` BOM，由该 BOM 统一管理 Spring Framework `7.1.0`。
+使用 `3.27.1` starter 时，请将应用的依赖管理对齐到 Spring Boot `4.2.0` BOM，由该 BOM 统一管理 Spring Framework `7.1.0`。
 
 ```groovy
 dependencies {
-    implementation("net.ximatai.muyun.database:muyun-database-spring-boot-starter:3.27.0")
+    implementation("net.ximatai.muyun.database:muyun-database-spring-boot-starter:3.27.1")
 }
 ```
 

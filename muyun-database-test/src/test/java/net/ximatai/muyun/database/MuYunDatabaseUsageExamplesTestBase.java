@@ -14,6 +14,10 @@ import net.ximatai.muyun.database.core.sql.SqlDialectExpressions;
 import net.ximatai.muyun.database.core.sql.SqlWhereClauses;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Path;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,6 +30,23 @@ import static org.junit.jupiter.api.Assertions.*;
  * Usage-oriented tests that developers can copy as integration examples.
  */
 public abstract class MuYunDatabaseUsageExamplesTestBase extends MuYunDatabaseTxAndPluginTestBase {
+
+    @Test
+    void singleTableSeekResumesFromCheckpoint() {
+        var scenarios = new SingleTableReadScenarios(db, jdbi, loader);
+        scenarios.seekAndResume();
+        scenarios.postgresNativeUuidKeys();
+    }
+
+    @Test
+    void singleTableBatchKeysAndAggregatePages() {
+        new SingleTableReadScenarios(db, jdbi, loader).batchesAndAggregates();
+    }
+
+    @Test
+    void singleTableProjectedExport(@TempDir Path directory) throws IOException {
+        new SingleTableReadScenarios(db, jdbi, loader).exportsInBoundedProjectedBatches(jdbi, directory.resolve("sales.csv"));
+    }
 
     private String usageTableName(String methodName) {
         return "usage_demo_" + Math.abs(methodName.hashCode());
