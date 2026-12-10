@@ -51,7 +51,9 @@ List<String> columnNames = loader.withFreshDBInfo(handle, info ->
 
 `DBInfo`、`DBSchema`、`DBTable` 及其延迟元数据只在回调中使用，不得返回或保存到回调外；返回布尔值、字符串或自行复制的描述值即可。没有外层事务时，Jdbi 为本次调用保持一个 Handle，但不会自动创建事务。该 API 遵循数据库自身的隔离级别，不承诺多次查询构成比该级别更强的原子数据库快照。
 
-第三方 `IMetaDataLoader` 的默认 `withFreshDBInfo` 仅保持旧行为，未提供隔离和新鲜度保证；第三方实现需覆盖该方法。原有 `getDBInfo()` 仍是共享缓存 API，不能代替事务结构发现；直接调用它仍可能缓存事务内可见结构，外部 DDL、提交或回滚后的缓存更新仍由其原有失效契约管理。
+第三方 `IMetaDataLoader` 的默认 `withFreshDBInfo` 保留旧行为。需要保证发现隔离和新鲜度的实现应覆盖该方法。
+
+从 3.27.0 起，Jdbi 的 `getDBInfo()` 在普通连接上复用共享缓存，在受识别的 Jdbi、Spring 或 Quarkus 事务中从当前连接读取私有快照。同一 Jdbi Handle 可复用该快照，`resetDBInfo()` 会使快照失效。事务内读取共享表引用的延迟列或主键时，读取结果也与共享缓存隔离。同一框架事务中通过不同 Handle 发起的读取各自发现元数据。结构迁移继续通过独立发现 API 读取当前 Handle 上的结构。应用自行执行 DDL 时，仍应在需要重新发现结构时调用 `resetDBInfo()`。
 
 本次修复不负责将独立事务中的并发 DDL 串行化。如果两个事务在各自真实视图中都未发现一张表，仍应使用项目现有迁移协调器或调用方的锁策略协调建表。
 
@@ -71,7 +73,7 @@ List<String> columnNames = loader.withFreshDBInfo(handle, info ->
 ./gradlew test -Pmuyun.postgres.it.required=true
 ```
 
-需要 Docker。临时将 `SchemaManager` 的发现入口恢复为 `operations.getDBInfo()`，两个交错用例均会报 PostgreSQL `relation already exists`，用于确认用例确实能捕获原缺陷。
+需要 Docker。在 3.26.23 的原始回归验证中，临时恢复旧的共享缓存发现入口会使两个交错用例报 PostgreSQL `relation already exists`。
 
 2026-10-18 本地验证：完整 `test -Pmuyun.postgres.it.required=true` 通过，446 项测试，0 失败、0 错误、0 跳过，包含上述 8 项回归、PostgreSQL／MySQL 和 Quarkus PostgreSQL JVM 测试。另已通过 GraalVM 25.0.2 下的 H2 与独立临时 PostgreSQL native smoke：H2 模式的通用用例通过、PostgreSQL 专用用例按设计跳过；PostgreSQL 模式的 2 项用例均实际执行并通过，包含事务回滚与 JSONB 插件 round-trip。`verifyReleaseTagVersion`（v3.26.23）及六个白名单模块 `publishReleaseToLocalRepository` 均通过。
 
